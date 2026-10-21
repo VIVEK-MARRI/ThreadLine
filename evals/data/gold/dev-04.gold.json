@@ -1,0 +1,47 @@
+{
+  "transcript_id": "dev-04",
+  "split": "dev",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "issue",
+      "description": "Checkout service returned errors for eleven minutes",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "The checkout service returned errors for eleven minutes last night.",
+      "evidence_start": 5,
+      "evidence_end": 72
+    },
+    {
+      "fact_type": "issue",
+      "description": "Cause of the checkout errors is still unknown",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "I still do not know which of the three deploys caused it.",
+      "evidence_start": 168,
+      "evidence_end": 225
+    },
+    {
+      "fact_type": "task",
+      "description": "Pull the database slow query log and share it before the review",
+      "owner": "Ana",
+      "deadline": "before the review",
+      "severity": null,
+      "evidence_excerpt": "I will pull the slow query log and share it before the review.",
+      "evidence_start": 497,
+      "evidence_end": 559
+    },
+    {
+      "fact_type": "risk",
+      "description": "Checkout outage is a high severity risk while the Friday rollout is planned",
+      "owner": null,
+      "deadline": null,
+      "severity": "high",
+      "evidence_excerpt": "This is a high severity issue for the checkout team, because the rollout is still planned for Friday.",
+      "evidence_start": 572,
+      "evidence_end": 673
+    }
+  ]
+}

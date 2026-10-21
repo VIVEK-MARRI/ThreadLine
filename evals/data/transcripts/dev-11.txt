@@ -1,0 +1,5 @@
+Tomas: Two items for the quarterly review.
+Tomas: First, we decided to standardise on the shared logging library across services.
+Amara: Second, the support rota needs a new owner, because Yuki is moving teams.
+Tomas: I will take the support rota from the start of next quarter.
+Amara: Agreed, and the shared logging library is now the default for every new service.

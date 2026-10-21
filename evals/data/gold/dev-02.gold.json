@@ -1,0 +1,17 @@
+{
+  "transcript_id": "dev-02",
+  "split": "dev",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "decision",
+      "description": "Keep the roadmap items in discovery for another cycle",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "Agreed, let us keep it in discovery for another cycle.",
+      "evidence_start": 245,
+      "evidence_end": 299
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+Theo: The onboarding screens need one more pass before we can ship them.
+Mira: Can the design lead pick up the empty state illustrations?
+Theo: I have asked the design lead already and they should have them by Friday.

@@ -1,0 +1,5 @@
+Ines: We reviewed the token rotation approach today.
+Ines: The team discussed rotating service tokens every ninety days.
+Dara: Ninety days is aggressive for the legacy partner integration.
+Dara: The partner integration still uses a shared long lived key, and rotating it might break their reporting.
+Ines: It is a medium risk that we should revisit before the audit.

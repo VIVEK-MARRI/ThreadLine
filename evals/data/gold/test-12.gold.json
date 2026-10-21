@@ -1,0 +1,37 @@
+{
+  "transcript_id": "test-12",
+  "split": "test",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "issue",
+      "description": "The mobile app deployment pipeline has no named owner",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "The mobile app pipeline has no named owner since the platform change.",
+      "evidence_start": 75,
+      "evidence_end": 144
+    },
+    {
+      "fact_type": "task",
+      "description": "Take ownership of the mobile app deployment pipeline",
+      "owner": "Dara",
+      "deadline": "from the next sprint",
+      "severity": null,
+      "evidence_excerpt": "I will take the mobile app pipeline ownership from the next sprint.",
+      "evidence_start": 151,
+      "evidence_end": 218
+    },
+    {
+      "fact_type": "risk",
+      "description": "Pipeline stays unowned until the next sprint",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "There is a risk that the pipeline stays unowned until then.",
+      "evidence_start": 225,
+      "evidence_end": 284
+    }
+  ]
+}

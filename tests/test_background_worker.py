@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from app.models.background_job import BackgroundJobStatus, BackgroundJobType
 from app.repositories.background_job_repository import InMemoryBackgroundJobRepository

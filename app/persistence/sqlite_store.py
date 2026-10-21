@@ -6,13 +6,45 @@ and the Stage 21 semantic JSON index remain separate derived data.
 """
 
 from contextlib import contextmanager
+import json
 import sqlite3
 from pathlib import Path
 from threading import RLock
 from typing import Iterator
 
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 8
+
+
+# Categories of extracted items that carry evidence.
+_EVIDENCE_CATEGORIES = ("issues", "tasks", "decisions", "risks")
+
+
+def _mark_legacy_evidence(payload: dict) -> bool:
+    """Mark every provenance-free evidence object in a stored payload legacy.
+
+    Returns True when the payload was modified.  Evidence that already
+    carries provenance is left exactly as it is, so re-running the migration
+    never rewrites verified records.
+    """
+    changed = False
+    for category in _EVIDENCE_CATEGORIES:
+        for item in payload.get(category) or []:
+            if not isinstance(item, dict):
+                continue
+            evidence = item.get("evidence")
+            if not isinstance(evidence, dict):
+                continue
+            if evidence.get("match_type") is not None:
+                continue
+            evidence["transcript_start"] = None
+            evidence["transcript_end"] = None
+            evidence["match_type"] = "legacy"
+            evidence["match_score"] = None
+            evidence["speaker"] = None
+            evidence["grounded"] = False
+            changed = True
+    return changed
 
 
 class SQLiteSourceStore:
@@ -295,6 +327,103 @@ class SQLiteSourceStore:
                 )
                 connection.execute("INSERT INTO schema_version(version) VALUES (6)")
                 current = 6
+            if current < 7:
+                # Stage 37 evidence grounding.  Extraction evidence stored
+                # before grounding existed carries no provenance: its excerpt
+                # was never located in the transcript, so it was never
+                # verified.  The migration records that honestly — every
+                # pre-existing evidence object is marked 'legacy' with null
+                # offsets and grounded=false.  No offsets are fabricated and
+                # no legacy record is claimed to be verified.  The rows and
+                # their extracted content are preserved unchanged otherwise.
+                rows = connection.execute(
+                    "SELECT meeting_id, payload FROM extraction_results"
+                ).fetchall()
+                for row in rows:
+                    try:
+                        payload = json.loads(row[1])
+                    except (TypeError, ValueError):
+                        continue
+                    if not isinstance(payload, dict):
+                        continue
+                    changed = _mark_legacy_evidence(payload)
+                    if changed:
+                        connection.execute(
+                            "UPDATE extraction_results SET payload = ? WHERE meeting_id = ?",
+                            (json.dumps(payload, sort_keys=True), row[0]),
+                        )
+                connection.execute("INSERT INTO schema_version(version) VALUES (7)")
+                current = 7
+            if current < 8:
+                # Stage 51 human-in-the-loop review.  Two tables:
+                #   fact_reviews           - the CURRENT review state of one
+                #                            extracted fact (one row per fact)
+                #   fact_review_revisions  - the APPEND-ONLY history of
+                #                            human decisions (one row per
+                #                            decision, never overwritten)
+                #
+                # The original extraction record is untouched: a review
+                # decision is stored beside it, never written over it.  The
+                # evidence excerpt is held once, on the state row; revisions
+                # reference the evidence span instead of duplicating
+                # transcript text.
+                connection.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS fact_reviews (
+                        fact_id TEXT NOT NULL,
+                        organisation_id TEXT NOT NULL,
+                        meeting_id TEXT NOT NULL REFERENCES meetings(meeting_id) ON DELETE CASCADE,
+                        fact_type TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        effective_values TEXT NOT NULL,
+                        original_values TEXT NOT NULL,
+                        evidence_excerpt TEXT NOT NULL,
+                        evidence_start INTEGER,
+                        evidence_end INTEGER,
+                        match_type TEXT,
+                        match_score REAL,
+                        speaker TEXT,
+                        grounded INTEGER NOT NULL DEFAULT 0,
+                        legacy INTEGER NOT NULL DEFAULT 0,
+                        source_revision INTEGER NOT NULL DEFAULT 1,
+                        reviewer_user_id TEXT,
+                        reviewed_at TEXT,
+                        reason TEXT,
+                        revision_version INTEGER NOT NULL DEFAULT 1,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        PRIMARY KEY (organisation_id, fact_id)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_fact_reviews_meeting
+                        ON fact_reviews(organisation_id, meeting_id);
+                    CREATE INDEX IF NOT EXISTS idx_fact_reviews_status
+                        ON fact_reviews(organisation_id, status);
+                    CREATE TABLE IF NOT EXISTS fact_review_revisions (
+                        revision_id TEXT PRIMARY KEY,
+                        fact_id TEXT NOT NULL,
+                        organisation_id TEXT NOT NULL,
+                        meeting_id TEXT NOT NULL,
+                        fact_type TEXT NOT NULL,
+                        sequence INTEGER NOT NULL,
+                        action TEXT NOT NULL,
+                        resulting_status TEXT NOT NULL,
+                        reviewer_user_id TEXT,
+                        reviewed_at TEXT NOT NULL,
+                        reason TEXT,
+                        previous_values TEXT NOT NULL,
+                        resulting_values TEXT NOT NULL,
+                        evidence_start INTEGER,
+                        evidence_end INTEGER,
+                        source_revision INTEGER NOT NULL DEFAULT 1,
+                        created_at TEXT NOT NULL,
+                        UNIQUE (organisation_id, fact_id, sequence)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_fact_review_revisions_fact
+                        ON fact_review_revisions(organisation_id, fact_id, sequence);
+                    """
+                )
+                connection.execute("INSERT INTO schema_version(version) VALUES (8)")
+                current = 8
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:

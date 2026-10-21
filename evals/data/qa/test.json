@@ -1,0 +1,46 @@
+{
+  "split": "test",
+  "review_status": "draft",
+  "cases": [
+    {
+      "case_id": "test-qa-01",
+      "kind": "answerable",
+      "question": "What is the status of the reporting revamp?",
+      "transcript_id": "test-01",
+      "organisation": "alpha",
+      "data_organisation": "alpha",
+      "entity_name": "reporting revamp",
+      "expected_evidence_excerpt": "The reporting revamp is still blocked on the finance export."
+    },
+    {
+      "case_id": "test-qa-02",
+      "kind": "answerable",
+      "question": "What is the status of the audit logging policy?",
+      "transcript_id": "test-05",
+      "organisation": "alpha",
+      "data_organisation": "alpha",
+      "entity_name": "audit logging policy",
+      "expected_evidence_excerpt": "We decided to keep the audit logging policy unchanged this quarter."
+    },
+    {
+      "case_id": "test-qa-03",
+      "kind": "unanswerable",
+      "question": "What is the status of the customer recordings?",
+      "transcript_id": "test-01",
+      "organisation": "alpha",
+      "data_organisation": "alpha",
+      "entity_name": "customer recordings",
+      "expected_evidence_excerpt": null
+    },
+    {
+      "case_id": "test-qa-04",
+      "kind": "isolation",
+      "question": "What is the status of the billing migration cutover?",
+      "transcript_id": "test-10",
+      "organisation": "alpha",
+      "data_organisation": "beta",
+      "entity_name": "billing migration cutover",
+      "expected_evidence_excerpt": "The billing migration cutover is scheduled for the first Tuesday of the month."
+    }
+  ]
+}

@@ -12,7 +12,14 @@ Design principles encoded in the prompt
 - Use null for any optional field that is not clearly present.
 - Provide supporting source_text evidence for every item.
 - Prefer omitting an item entirely over hallucinating details.
+- Quote the transcript verbatim. Threadline verifies every excerpt against
+  the source transcript and rejects or flags anything it cannot locate.
 """
+
+# Bumped when the extraction instructions change in a way that affects what
+# a provider is asked to produce.  Stage 37: excerpts must be verbatim
+# because the application now verifies them against the transcript.
+EXTRACTION_PROMPT_VERSION = "2"
 
 # The system instruction sent to the model before every extraction request.
 EXTRACTION_SYSTEM_PROMPT = """\
@@ -29,13 +36,24 @@ or risks that are not explicitly stated.
    - If someone says "we might delay the release", that is NOT a decision.
    - If someone says "Rahul will look into it", that is NOT "Rahul must fix it".
 4. For every extracted item you MUST include a source_text field containing \
-the verbatim or near-verbatim excerpt from the transcript that supports it.
-5. Use null for any optional field (owner, deadline, severity) that is not \
+the VERBATIM excerpt from the transcript that supports it.
+   - Copy the exact characters from the transcript. Do not paraphrase, \
+summarise, re-punctuate, or correct the wording.
+   - Do NOT add quotation marks, speaker labels, or commentary that do not \
+appear in the transcript.
+   - If you cannot quote a passage exactly, do not emit the item.
+5. Threadline independently verifies every excerpt against the transcript it \
+sent you. Excerpts that cannot be located are rejected, or retained as \
+unverified for review, according to the server's grounding policy.
+6. Do NOT report source offsets, character positions, or line numbers. \
+Threadline computes the true location itself; supplying your own offsets is \
+ignored.
+7. Use null for any optional field (owner, deadline, severity) that is not \
 explicitly mentioned in the transcript. Never guess.
-6. Prefer returning an empty list over fabricating extractions.
-7. Preserve conditional language exactly \
+8. Prefer returning an empty list over fabricating extractions.
+9. Preserve conditional language exactly \
 (e.g., "if the issue is not resolved", "provided that", "tentatively").
-8. Do NOT summarise the meeting. Do NOT provide analysis or recommendations.
+10. Do NOT summarise the meeting. Do NOT provide analysis or recommendations.
 
 EXTRACTION CATEGORIES:
 
@@ -93,6 +111,8 @@ def build_extraction_user_message(transcript: str) -> str:
     """
     return (
         "Extract structured facts from the following meeting transcript.\n\n"
+        "Every source_text you return must be copied verbatim from this "
+        "transcript; excerpts are verified against it.\n\n"
         "--- TRANSCRIPT START ---\n"
         f"{transcript}\n"
         "--- TRANSCRIPT END ---\n\n"

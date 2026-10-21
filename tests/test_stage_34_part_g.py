@@ -11,7 +11,6 @@ Proves the classification → route/fallback boundary:
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-import pytest
 
 from app.models.natural_language import (
     EntityResolutionStatus,

@@ -1,0 +1,27 @@
+# ThreadLine lint policy.
+#
+# Deliberately small and explicit: correctness rules only. This is not a
+# style gate — formatting and import order are out of scope (see
+# STAGE_36_FINAL_REPORT.md for the reasoning).
+#
+# Pinned tool version: ruff 0.16.7
+#   CI installs it explicitly (.github/workflows/ci.yml, "lint" job).
+#   Locally: python -m pip install ruff==0.16.7
+#
+# Local command:
+#   python -m ruff check app scripts tests
+#
+# Rule selection:
+#   E9  - syntax/IO errors that break execution
+#   F   - pyflakes: unused imports/variables, redefinitions, undefined names
+#   B   - flake8-bugbear: real bug patterns (missing exception chaining,
+#        zip() without strict=, blind excepts, mutable defaults)
+
+[lint]
+select = ["E9", "F", "B"]
+ignore = [
+    # B008: function-call-in-default-argument. FastAPI's
+    # Depends(...) defaults are the framework's documented
+    # dependency-injection idiom, not an accidental mutable default.
+    "B008",
+]

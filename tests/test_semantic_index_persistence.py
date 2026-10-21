@@ -4,7 +4,6 @@ Tests for repository abstraction and in-memory implementation.
 Covers CRUD operations, composite keys, and deterministic ordering.
 """
 
-import pytest
 from datetime import datetime, timezone
 
 from app.models.semantic_index import SemanticIndexRecord

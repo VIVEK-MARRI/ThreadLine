@@ -1,0 +1,57 @@
+{
+  "transcript_id": "test-10",
+  "split": "test",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "issue",
+      "description": "Billing migration cutover collides with the invoice run",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "The first Tuesday collides with the invoice run in the finance system.",
+      "evidence_start": 152,
+      "evidence_end": 222
+    },
+    {
+      "fact_type": "risk",
+      "description": "Finance close slips if the cutover is delayed",
+      "owner": null,
+      "deadline": null,
+      "severity": "medium",
+      "evidence_excerpt": "If we slip the cutover, the finance close slips too, so that is a medium risk.",
+      "evidence_start": 298,
+      "evidence_end": 376
+    },
+    {
+      "fact_type": "decision",
+      "description": "Move the billing migration cutover to after the invoice run",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "Agreed, the billing migration cutover moves to after the invoice run.",
+      "evidence_start": 460,
+      "evidence_end": 529
+    },
+    {
+      "fact_type": "risk",
+      "description": "Customer facing invoice emails may be sent twice",
+      "owner": null,
+      "deadline": null,
+      "severity": "high",
+      "evidence_excerpt": "There is also a high risk that the customer facing invoice emails go out twice.",
+      "evidence_start": 536,
+      "evidence_end": 615
+    },
+    {
+      "fact_type": "task",
+      "description": "Add a reconciliation report for the invoice emails before the cutover",
+      "owner": "Ines",
+      "deadline": "before the cutover",
+      "severity": null,
+      "evidence_excerpt": "I will add a reconciliation report for the invoice emails before the cutover.",
+      "evidence_start": 622,
+      "evidence_end": 699
+    }
+  ]
+}

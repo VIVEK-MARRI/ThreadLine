@@ -1,0 +1,5 @@
+Sol: The pricing experiment has produced a confusing result.
+Sol: The experiment shows a small lift, but the sample size was too small to trust.
+Amara: We should not ship the pricing change on this evidence.
+Amara: We agreed to rerun the pricing experiment with a larger sample.
+Sol: The pricing experiment rerun needs a larger sample and another month.

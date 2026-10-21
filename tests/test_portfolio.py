@@ -47,8 +47,6 @@ from fastapi.testclient import TestClient
 from app.models.entity import CanonicalEntity, EntityMention, EntityType, ResolutionStatus
 from app.models.meeting import Meeting
 from app.models.portfolio import (
-    OrganisationPortfolio,
-    PortfolioEntitySummary,
     PortfolioRiskLevel,
     PORTFOLIO_RISK_LEVEL_ORDER,
 )
@@ -59,7 +57,6 @@ from app.services.portfolio_intelligence_service import (
     PortfolioIntelligenceService,
     _classify_risk,
 )
-from app.services.entity_service import EntityService
 from app.temporal.state_interpreter import KeywordStateInterpreter
 from app.temporal.transition_policy import DefaultTransitionPolicy
 from app.models.attention import AttentionLevel
@@ -378,7 +375,6 @@ def test_p10_correct_aggregate_counts() -> None:
     """Aggregate risk level counts reflect individual entity classifications."""
     e_c = _make_entity("e_c", "critical entity")
     e_h = _make_entity("e_h", "high entity")
-    e_m = _make_entity("e_m", "medium entity")
     e_l = _make_entity("e_l", "low entity")
 
     m_recent = _make_meeting("m_recent", _RECENT)
@@ -604,7 +600,7 @@ def test_p17_deterministic_same_input_same_result() -> None:
     assert portfolio_a.total_entities == portfolio_b.total_entities
     assert portfolio_a.critical_entities == portfolio_b.critical_entities
     assert len(portfolio_a.entities) == len(portfolio_b.entities)
-    for a, b in zip(portfolio_a.entities, portfolio_b.entities):
+    for a, b in zip(portfolio_a.entities, portfolio_b.entities, strict=True):
         assert a.entity_id == b.entity_id
         assert a.risk_level == b.risk_level
         assert a.attention_score == b.attention_score

@@ -44,10 +44,8 @@ from app.auth.service import (
     AuthService,
     BootstrapClosedError,
     InvalidCredentialsError,
-    LastOwnerError,
     NotAMemberError,
     OrganisationRequiredError,
-    RateLimitedError,
 )
 from app.core.config import settings
 from app.repositories.auth_repositories import (
@@ -62,7 +60,6 @@ from app.schemas.auth import (
     BootstrapRequest,
     BootstrapResponse,
     LoginRequest,
-    MembershipResponse,
     OrganisationMembershipView,
     OrganisationResponse,
     TokenResponse,
@@ -142,6 +139,7 @@ def _tenant_repos(organisation_id: str) -> TenantRepositories:
     from app.api.meetings import _extraction_repository as _extractions
     from app.api.meetings import get_meeting_repository
     from app.api.query import _semantic_repository as _semantic
+    from app.api.reviews import get_review_repository
 
     return scope_repositories(
         organisation_id,
@@ -152,6 +150,7 @@ def _tenant_repos(organisation_id: str) -> TenantRepositories:
         dependencies=_entities_deps,
         jobs=get_job_repository(),
         semantic=_semantic,
+        reviews=get_review_repository(),
     )
 
 
@@ -207,19 +206,19 @@ def get_request_context(request: Request) -> Authorisation:
         )
     try:
         user, _session = get_auth_service().validate_token(token)
-    except InvalidCredentialsError:
+    except InvalidCredentialsError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="invalid or expired session",
-        )
+        ) from exc
     requested = request.headers.get(ORGANISATION_HEADER)
     requested_org = requested.strip() if requested and requested.strip() else None
     try:
         organisation, role = get_auth_service().resolve_organisation(user, requested_org)
     except NotAMemberError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except OrganisationRequiredError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     return Authorisation(
         user=user,
         organisation=organisation,
@@ -266,11 +265,11 @@ def require_user() -> object:
             )
         try:
             user, _session = get_auth_service().validate_token(token)
-        except InvalidCredentialsError:
+        except InvalidCredentialsError as exc:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="invalid or expired session",
-            )
+            ) from exc
         return user
 
     return _dependency
@@ -293,11 +292,11 @@ def require_org_permission(permission: Permission):
             )
         try:
             user, _session = get_auth_service().validate_token(token)
-        except InvalidCredentialsError:
+        except InvalidCredentialsError as exc:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="invalid or expired session",
-            )
+            ) from exc
         service = get_auth_service()
         membership = service._repo.get_membership(organisation_id, user.user_id)
         from app.auth.models import MembershipStatus
@@ -385,13 +384,13 @@ def bootstrap_first_owner(request: BootstrapRequest) -> BootstrapResponse:
             password=request.password,
         )
     except BootstrapClosedError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except DuplicateOrganisationError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except DuplicateUserError as exc:  # pragma: no cover — defensive
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     _user, session = get_auth_service().validate_token(token)
     return BootstrapResponse(
         user=_user_to_response(user),
@@ -417,11 +416,11 @@ def login(request: LoginRequest) -> TokenResponse:
     except RateLimitedError as exc:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
-        )
+        ) from exc
     except InvalidCredentialsError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)
-        )
+        ) from exc
     _user, session = get_auth_service().validate_token(token)
     return TokenResponse(access_token=token, expires_at=session.expires_at)
 

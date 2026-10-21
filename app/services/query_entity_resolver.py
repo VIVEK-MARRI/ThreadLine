@@ -192,7 +192,7 @@ class QueryEntityResolver:
             norm_cand = _normalize_name(cand)
             if norm_cand in norm_to_entities:
                 # Deduplicate by entity_id
-                for eid, cname, form in norm_to_entities[norm_cand]:
+                for eid, cname, _form in norm_to_entities[norm_cand]:
                     if not any(m[1] == eid for m in matched):
                         matched.append((cand, eid, cname))
 

@@ -1,14 +1,12 @@
 """Tests for Natural Language Intelligence (Stage 18)."""
 
 from datetime import datetime, timezone
-import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.models.entity import CanonicalEntity, EntityType
 from app.models.natural_language import (
     EntityResolutionStatus,
-    EvidenceType,
     QueryIntent,
 )
 from app.services.query_entity_resolver import QueryEntityResolver

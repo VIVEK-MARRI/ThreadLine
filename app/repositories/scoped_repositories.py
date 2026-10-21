@@ -31,6 +31,7 @@ from app.models.entity import CanonicalEntity, EntityMention, EntityType
 from app.models.extraction import ExtractionResult
 from app.models.meeting import Meeting
 from app.models.relationships import RelationshipType
+from app.models.review import ReviewRevision, ReviewState
 from app.models.semantic_index import SemanticIndexRecord
 from app.repositories.background_job_repository import AbstractBackgroundJobRepository
 from app.repositories.dependency_repository import (
@@ -40,6 +41,7 @@ from app.repositories.dependency_repository import (
 from app.repositories.entity_repository import AbstractEntityRepository
 from app.repositories.extraction_repository import AbstractExtractionRepository
 from app.repositories.meeting_repository import AbstractMeetingRepository
+from app.repositories.review_repository import AbstractFactReviewRepository
 from app.repositories.mention_repository import (
     AbstractMentionRepository,
     filter_current_mentions,
@@ -124,6 +126,88 @@ class ScopedExtractionRepository(AbstractExtractionRepository):
         if result is None or not _in_scope(result, self.organisation_id):
             return None
         return result
+
+
+class ScopedFactReviewRepository(AbstractFactReviewRepository):
+    """Organisation-pinned view of the fact review store.
+
+    Point reads verify the row's ``organisation_id`` and return ``None`` on
+    mismatch, so an inaccessible fact is indistinguishable from a missing
+    one — no cross-tenant existence leak.  Enumeration injects the SQL-level
+    organisation predicate.  Writes are rejected when the object belongs to
+    another organisation.
+    """
+
+    def __init__(self, inner: AbstractFactReviewRepository, organisation_id: str) -> None:
+        self._inner = inner
+        self.organisation_id = organisation_id
+
+    def get_state(self, fact_id: str) -> Optional[ReviewState]:
+        state = self._inner.get_state(fact_id)
+        if state is None or not _in_scope(state, self.organisation_id):
+            return None
+        return state
+
+    def list_states(
+        self,
+        *,
+        meeting_id: Optional[str] = None,
+        organisation_id: Optional[str] = None,
+        status: Optional[str] = None,
+        fact_type: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[ReviewState]:
+        # The scope always wins over a caller-supplied organisation filter.
+        return self._inner.list_states(
+            meeting_id=meeting_id,
+            organisation_id=self.organisation_id,
+            status=status,
+            fact_type=fact_type,
+            limit=limit,
+            offset=offset,
+        )
+
+    def append_revision(self, revision: ReviewRevision) -> None:
+        if revision.organisation_id != self.organisation_id:
+            raise TenantScopeMismatchError(
+                f"review revision belongs to organisation "
+                f"'{revision.organisation_id}', not '{self.organisation_id}'"
+            )
+        self._inner.append_revision(revision)
+
+    def list_revisions(self, fact_id: str) -> list[ReviewRevision]:
+        revisions = self._inner.list_revisions(fact_id)
+        return [
+            revision
+            for revision in revisions
+            if revision.organisation_id == self.organisation_id
+        ]
+
+    def get_revision(self, revision_id: str) -> Optional[ReviewRevision]:
+        revision = self._inner.get_revision(revision_id)
+        if revision is None or revision.organisation_id != self.organisation_id:
+            return None
+        return revision
+
+    def apply_review(
+        self,
+        state: ReviewState,
+        revision: ReviewRevision,
+        *,
+        expected_version: int,
+    ) -> None:
+        if state.organisation_id != self.organisation_id:
+            raise TenantScopeMismatchError(
+                f"review state belongs to organisation "
+                f"'{state.organisation_id}', not '{self.organisation_id}'"
+            )
+        if revision.organisation_id != self.organisation_id:
+            raise TenantScopeMismatchError(
+                f"review revision belongs to organisation "
+                f"'{revision.organisation_id}', not '{self.organisation_id}'"
+            )
+        self._inner.apply_review(state, revision, expected_version=expected_version)
 
 
 class ScopedEntityRepository(AbstractEntityRepository):
@@ -469,6 +553,7 @@ class TenantRepositories:
         dependencies: AbstractDependencyRepository,
         jobs: AbstractBackgroundJobRepository,
         semantic: AbstractSemanticIndexRepository,
+        reviews: AbstractFactReviewRepository,
     ) -> None:
         self.organisation_id = organisation_id
         self.meetings = ScopedMeetingRepository(meetings, organisation_id)
@@ -478,6 +563,7 @@ class TenantRepositories:
         self.dependencies = ScopedDependencyRepository(dependencies, organisation_id)
         self.jobs = ScopedBackgroundJobRepository(jobs, organisation_id)
         self.semantic = ScopedSemanticIndexRepository(semantic, organisation_id)
+        self.reviews = ScopedFactReviewRepository(reviews, organisation_id)
 
 
     def save_meeting_and_enqueue(self, meeting: Meeting, job: BackgroundJob) -> None:
@@ -504,6 +590,7 @@ def scope_repositories(
     dependencies: AbstractDependencyRepository,
     jobs: AbstractBackgroundJobRepository,
     semantic: AbstractSemanticIndexRepository,
+    reviews: AbstractFactReviewRepository,
 ) -> TenantRepositories:
     """Build the per-request / per-job tenant view bundle."""
     return TenantRepositories(
@@ -515,4 +602,5 @@ def scope_repositories(
         dependencies=dependencies,
         jobs=jobs,
         semantic=semantic,
+        reviews=reviews,
     )

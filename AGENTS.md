@@ -11,6 +11,114 @@
 
 Skills are advisory implementation/design knowledge. They must NOT override ThreadLine's product semantics, backend contracts, design system, accessibility requirements, security rules, or architectural constraints.
 
+## Evidence Grounding (Stage 37)
+
+Extracted excerpts are model-generated *claims* about a transcript. ThreadLine
+verifies every excerpt against the original transcript before trusting it.
+
+- **Algorithm** — `app/extraction/grounding.py`. Pure, deterministic,
+  standard-library only. `locate_excerpt(transcript, excerpt)` returns the
+  span in the *original* transcript: `exact` first, then `normalized` (case,
+  whitespace, quotation/dash variants, surrounding punctuation — with an index
+  map back to original offsets), then `fuzzy` (`difflib` over deterministic
+  line/sentence candidate windows). A repeated excerpt resolves to its
+  **first** occurrence.
+- **Enforcement** — `ExtractionService` is the single choke point. It grounds
+  the output of *every* provider, so a provider can never bypass the policy.
+- **Policy** — `EVIDENCE_GROUNDING_MODE=strict|flag` (default `strict`).
+  `strict` drops an excerpt that cannot be located; `flag` keeps it for
+  review with `grounded=false`. `EVIDENCE_FUZZY_THRESHOLD` (default `0.85`,
+  valid range `0.5`–`1.0`) sets the fuzzy acceptance bar.
+- **Provenance** — `Evidence` carries `transcript_start`, `transcript_end`,
+  `match_type`, `match_score`, `speaker` and `grounded`. Records that predate
+  grounding are labelled `match_type='legacy'` with null offsets and are
+  never presented as verified.
+- **Never** fabricate offsets, mark legacy evidence as verified, or log
+  transcript or excerpt text. Grounding logs counts and match types only.
+
+## Answer Integrity (Stage 38)
+
+A generated answer is only presented as evidence-backed when its citations
+actually refer to evidence that was supplied for that request.
+
+- **One boundary** — `app/services/answer_integrity.py`. Every generated
+  answer is validated there exactly once. The regular intent-routed path and
+  the lexical fallback path both flow through it, so one policy governs both.
+- **Allowed set** — the evidence IDs present in *that request's* context, and
+  nothing else. An ID that exists elsewhere in the organisation, in another
+  meeting, or in another tenant is invalid here: it was never supplied to the
+  model. The allowed set is never widened to make an answer pass.
+- **Withholding** — when the provider did not mark the response insufficient
+  and no valid citation remains, the answer is withheld and replaced by
+  `UNCITED_ANSWER_MESSAGE`; the retrieved evidence stays in the response.
+  Invalid citation IDs are counted, never echoed.
+- **Markers** — only tokens shaped like a ThreadLine evidence ID (12 lowercase
+  hex characters) are treated as citation markers, so ordinary bracketed
+  prose is never damaged.
+- **Abstention reason** — optional, closed vocabulary on the answer:
+  `no_evidence`, `unclear_intent`, `uncited_answer`,
+  `provider_marked_insufficient`. Absent means "answered" or an abstention
+  that does not fit the vocabulary (an unresolved entity, for example).
+- **Privacy** — never log question text, answer text, transcript excerpts or
+  evidence content. Only counts, reason codes and identifiers.
+
+## Evaluation Harness (Stage 44)
+
+`evals/` measures ThreadLine's AI behaviour instead of merely confirming that
+the code runs. It sits outside `app/` on purpose: **no evaluation code is
+imported by the backend, the frontend or the API.**
+
+- **Pure metrics** — `evals/metrics.py`: token-set Jaccard, evidence-span
+  IoU, deterministic greedy one-to-one matching, precision/recall/F1, field
+  and null-handling accuracy, grounding classification. Every function is
+  side-effect free, so the same inputs always give the same numbers.
+- **Honest separation** — a report's `headline` block is computed from
+  human-verified gold only; `diagnostics` holds the same computations over
+  every label loaded, marked `DRAFT-LABEL DIAGNOSTIC — NOT A QUALITY METRIC`.
+  With unverified labels the headline block is **empty** and the run reports
+  `headline quality metrics: UNAVAILABLE`.
+- **Grounding is measured before the filter** — the harness classifies the
+  *raw* provider output with the production grounding module, so the Stage 37
+  rejection filter cannot hide a hallucination.
+- **One boundary** — the Q&A harness drives the real HTTP API, including the
+  Stage 38 citation gate and the organisation-scoped repositories. Tenant
+  isolation is never simulated by a side-channel evaluator.
+- **No invented baselines** — `evals/baseline.json` is written by the
+  maintainer from an archived **live** run. A missing baseline makes the
+  regression comparison *not applicable*; it is never treated as a pass.
+- **Runners** — `python -m evals.run_extraction --provider fake --split dev`
+  and `python -m evals.run_qa --provider fake --split dev` (also `test`).
+  A fake-provider run is labelled `PLUMBING ONLY — NOT A MODEL-QUALITY
+  RESULT` and may never become a baseline.
+- Lint covers `evals` as well: `python -m ruff check app scripts tests evals`.
+
+## Fact Review (Stage 51)
+
+Human-in-the-Loop review over the stored extraction facts.  The original
+extraction is never modified: a review decision is recorded beside it, and
+the evidence is immutable.
+
+- **Domain** — `app/models/review.py`.  States: `proposed`, `confirmed`,
+  `rejected`, `edited`.  A fact's identity is derived from the stored
+  extraction content (`compute_fact_id`), so it is stable across repeated
+  reads; the organisation is part of the identity.
+- **Choke point** — `app/services/review_service.py` owns the state
+  machine; `app/services/effective_facts_service.py` is the ONE place that
+  produces policy-filtered effective facts.
+- **Policy** — `INTELLIGENCE_INCLUDE=confirmed_and_proposed|confirmed_only`
+  (default `confirmed_and_proposed`).  Rejected facts are never effective.
+  Grounding stays authoritative: human review cannot make an ungrounded
+  excerpt look verified.
+- **Permissions** — `Permission.FACT_REVIEW`.  The grant table gives it to
+  OWNER and ADMIN; MEMBER does not receive it.  Enforced at the API
+  boundary, not in the client.
+- **History** — append-only revisions in `fact_review_revisions`; the
+  current state is `fact_reviews`.  Both are written in one transaction and
+  guarded by an optimistic `revision_version` check.
+- **Export** — `scripts/export_corrections.py` turns human decisions into
+  evaluation material.  It never writes into `evals/data/gold/`, never
+  marks a label verified, and never turns a rejection into a positive fact.
+
 ## Backend (`app/`)
 
 - FastAPI + SQLite + Pydantic. Run the full suite:
@@ -27,6 +135,64 @@ Skills are advisory implementation/design knowledge. They must NOT override Thre
 
 - All API paths are versioned under `/api/v1`. Remote first-run is open
   (`/api/v1/auth/bootstrap`); after an owner exists the server is locked.
+
+## Verified Baseline
+
+Last verified: Stage 35.5 (baseline recovery) on Windows, Python 3.13.5 venv,
+Node 22.13.1. Re-run these before claiming a stage is green; do not assume a
+previous run's numbers still hold.
+
+| Check | Command | Verified result |
+|---|---|---|
+| Backend suite | `python -m pytest -q` | 1002 passed, 4 skipped |
+| Backend coverage | `python -m pytest -q --cov=app --cov-report=term` | 90% (8085 statements, 788 missed) |
+| Frontend typecheck | `cd frontend && npx tsc --noEmit` | clean, exit 0 |
+| Frontend unit tests | `cd frontend && npm test` | 216 passed (26 files) |
+| Frontend build | `cd frontend && npm run build` | clean, exit 0 |
+| Browser E2E | `cd frontend && npm run test:e2e` | 51 passed (Chromium) |
+| Lint | `python -m ruff check app scripts tests evals` | clean, exit 0 |
+
+Environment notes that affect how these commands run:
+
+- `python` is not on PATH in this checkout. Use the repo venv interpreter
+  directly: `.venv\Scripts\python.exe -m pytest -q` (Windows) or
+  `.venv/bin/python -m pytest -q` (POSIX). The commands above assume an
+  activated venv.
+- Coverage needs `pytest-cov`, which is NOT in `requirements.txt` (it is a
+  measurement tool, and adding it would pull a test dependency into the
+  production image). Install it on demand: `pip install pytest-cov`.
+
+## Lint Policy (Stage 36)
+
+Python lint is enforced in CI by the `Lint (ruff)` job. The policy lives in
+`ruff.toml` at the repository root — it is the single source of truth for
+which rules apply.
+
+- Pinned ruff version: **0.16.7**. CI installs it explicitly
+  (`pip install ruff==0.16.7`); use the same version locally
+  (`pip install ruff==0.16.7`) so local and CI results agree.
+- Selected rules: `E9` (syntax/IO errors), `F` (pyflakes: unused
+  imports/variables, redefinitions, undefined names), `B` (flake8-bugbear:
+  missing exception chaining, `zip()` without `strict=`, blind excepts,
+  mutable defaults).
+- `B008` is ignored: FastAPI's `Depends(...)` defaults are the framework's
+  documented dependency-injection idiom, not an accidental mutable default.
+- The policy is deliberately small. Style, import ordering, modernization and
+  formatting rules are intentionally NOT selected — they would require
+  repository-wide churn for no correctness benefit.
+- Standard local command: `python -m ruff check app scripts tests evals`.
+- Ruff is not listed in `requirements.txt`: it is a development tool, not a
+  runtime dependency, and adding it would install it into the production
+  Docker image. The CI job installs it directly.
+- `ruff format --check` is NOT part of the gate. It currently crashes (ruff
+  0.16.7 panic, exit 101) on four files that contain stray lone-CR line
+  endings: `app/models/correlation.py` (line 130), `app/schemas/correlation.py`
+  (line 167), `app/services/correlation_service.py` (line 180),
+  `tests/test_correlation.py` (lines 141, 289, 589, 744). Normalising those
+  line endings resolves the crash. Formatting is out of scope until then.
+- The venv runs Python 3.13.5 while CI pins 3.12. Both are supported; note
+  the difference when a check behaves differently across environments.
+
 
 ## Frontend (`frontend/`)
 - Vite + React 19 + TypeScript. All commands run inside `frontend/`.

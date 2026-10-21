@@ -20,7 +20,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
-from app.models.background_job import BackgroundJob, BackgroundJobStatus, BackgroundJobType
+from app.models.background_job import BackgroundJob, BackgroundJobStatus
 from app.persistence.sqlite_store import SQLiteSourceStore
 
 

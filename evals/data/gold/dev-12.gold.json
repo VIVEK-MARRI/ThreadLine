@@ -1,0 +1,37 @@
+{
+  "transcript_id": "dev-12",
+  "split": "dev",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "decision",
+      "description": "Keep the background worker process local for the single node deployment",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "We decided to keep the worker process local for now, because the deployment is a single node.",
+      "evidence_start": 1312,
+      "evidence_end": 1405
+    },
+    {
+      "fact_type": "issue",
+      "description": "Request is rejected when the organisation scope is missing",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "It rejects the request, and the rejection is recorded as an authorisation event.",
+      "evidence_start": 377,
+      "evidence_end": 457
+    },
+    {
+      "fact_type": "decision",
+      "description": "Withhold the answer when no valid citation remains",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "No. The answer is withheld, and the retrieved evidence is still returned so the reader can inspect it.",
+      "evidence_start": 1987,
+      "evidence_end": 2089
+    }
+  ]
+}

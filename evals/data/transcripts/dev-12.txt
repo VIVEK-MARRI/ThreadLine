@@ -1,0 +1,24 @@
+Halima: Let us walk through the platform architecture end to end.
+Halima: The request path starts at the edge proxy, which terminates TLS and applies the rate limit.
+Halima: The edge proxy forwards to the API gateway, which authenticates the session and resolves the organisation scope.
+Jonas: If the organisation scope is missing, does the gateway reject the request?
+Halima: It rejects the request, and the rejection is recorded as an authorisation event.
+Jonas: Then the gateway passes the request to the domain services.
+Halima: The domain services read through the tenant scoped repositories, so every read and write carries the organisation scope.
+Jonas: Where does the durable source of truth live?
+Halima: The durable source of truth is SQLite, and it holds meetings, entities, mentions and the background job rows.
+Jonas: And the semantic index?
+Halima: The semantic index is derived data. It is rebuilt from the durable mentions, so losing it loses nothing.
+Jonas: Then the background worker is a separate process?
+Halima: No, the background worker is a process local thread that claims durable job rows from the same database.
+Jonas: What happens when a job is claimed but the worker dies mid flight?
+Halima: The lease expires, and another worker claims the job after the lease window passes.
+Halima: We decided to keep the worker process local for now, because the deployment is a single node.
+Jonas: That means a restart loses nothing, because the jobs are durable.
+Halima: Correct. The jobs are durable and the derived intelligence is recomputed from source state.
+Jonas: Last question. How is the natural language answer built?
+Halima: The query service retrieves bounded evidence, builds a context, and hands it to the answer provider.
+Jonas: And if the provider cites evidence that was not supplied?
+Halima: The citations are validated against the context, and any citation that was not supplied is removed.
+Jonas: If nothing valid remains, is the answer shown?
+Halima: No. The answer is withheld, and the retrieved evidence is still returned so the reader can inspect it.

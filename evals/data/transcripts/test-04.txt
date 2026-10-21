@@ -1,0 +1,3 @@
+Marit: The onboarding checklist for new engineers is out of date.
+Marit: It still lists the retired build server.
+Gabor: I will update the onboarding checklist to point at the new build server.

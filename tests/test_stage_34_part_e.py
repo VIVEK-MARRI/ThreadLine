@@ -29,7 +29,6 @@ from app.repositories.background_job_repository import (
 )
 from app.services.background_worker_service import BackgroundWorkerService
 from app.services.proactive_intelligence_service import (
-    MAX_SIGNAL_IDS,
     ProactiveIntelligenceScanner,
     build_scan_job,
     plan_proactive_scans,
@@ -125,13 +124,13 @@ def _enqueued(jobs, org_id: str, job_id: str) -> BackgroundJob:
 
 
 class TestScanResultPlumbing:
-    def test_schema_version_is_6(self):
-        assert SCHEMA_VERSION == 6
+    def test_schema_version_is_8(self):
+        assert SCHEMA_VERSION == 8
 
     def test_fresh_store_has_result_summary_column(self, tmp_path):
         store = SQLiteSourceStore(tmp_path / "source.db")
         try:
-            assert store.migration_version() == 6
+            assert store.migration_version() == 8
             cols = {
                 row[1]
                 for row in store._connection.execute(
@@ -148,7 +147,7 @@ class TestScanResultPlumbing:
         first.close()
         second = SQLiteSourceStore(path)
         try:
-            assert second.migration_version() == 6
+            assert second.migration_version() == 8
         finally:
             second.close()
 
@@ -157,7 +156,7 @@ class TestScanResultPlumbing:
         try:
             repo = SQLiteBackgroundJobRepository(store)
             repo.enqueue(_scan_job("org-a", "scan-a"))
-            claimed = repo.claim("scan-a", "w1", 60)
+            repo.claim("scan-a", "w1", 60)
             repo.record_scan_result(
                 "scan-a", '{"watermark": 3}', processing_revision="3",
                 worker_id="w1",
@@ -519,7 +518,7 @@ def _seed_succeeded_scan(org_id, summary, job_id="e2e-scan-1"):
 
     repo = get_job_repository()
     repo.enqueue(_scan_job(org_id, job_id))
-    claimed = repo.claim(job_id, "w", 60)
+    repo.claim(job_id, "w", 60)
     repo.record_scan_result(job_id, summary, worker_id="w")
     repo.transition(job_id, BackgroundJobStatus.SUCCEEDED, owner_id="w")
     return repo

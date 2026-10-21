@@ -53,7 +53,7 @@ from app.models.entity import (
     ResolutionStatus,
 )
 from app.models.meeting import Meeting
-from app.models.correlation import EntityCorrelation, EntityObservation
+from app.models.correlation import EntityCorrelation
 from app.repositories.entity_repository import InMemoryEntityRepository
 from app.repositories.mention_repository import InMemoryMentionRepository
 from app.repositories.meeting_repository import InMemoryMeetingRepository
@@ -461,7 +461,7 @@ def test_c15_output_ordering_is_deterministic() -> None:
     result2 = service.get_entity_correlations("e1")
 
     assert len(result1.observations) == len(result2.observations)
-    for obs1, obs2 in zip(result1.observations, result2.observations):
+    for obs1, obs2 in zip(result1.observations, result2.observations, strict=True):
         assert obs1.mention_id == obs2.mention_id
         assert obs1.meeting_id == obs2.meeting_id
         assert obs1.meeting_date == obs2.meeting_date

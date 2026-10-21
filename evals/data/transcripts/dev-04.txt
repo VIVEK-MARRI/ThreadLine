@@ -1,0 +1,8 @@
+Ana: The checkout service returned errors for eleven minutes last night.
+Theo: Eleven minutes? That is longer than the incident window we budgeted for.
+Ana: Right, and I still do not know which of the three deploys caused it.
+Theo: Wait, maybe it was the caching change? That one touched the response path.
+Ana: I checked the deploy log and the caching change went out at 22:40, so it probably was not that one.
+Theo: Then we need to pull the database slow query log before we guess.
+Ana: Agreed. I will pull the slow query log and share it before the review.
+Theo: Good. This is a high severity issue for the checkout team, because the rollout is still planned for Friday.

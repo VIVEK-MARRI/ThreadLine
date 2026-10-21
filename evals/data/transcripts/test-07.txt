@@ -1,0 +1,4 @@
+Nadia: The mobile push certificates expired without anyone noticing.
+Nadia: The certificate expiry has broken the mobile push notifications for two days.
+Idris: I will rotate the mobile push certificates and add an expiry alert.
+Idris: If the certificate rotation slips again, the notification service will stay dark.

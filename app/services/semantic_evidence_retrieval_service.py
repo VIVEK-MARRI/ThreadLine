@@ -89,7 +89,7 @@ def cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
         # Different dimensions; treat as orthogonal
         return 0.0
 
-    dot_product = sum(a * b for a, b in zip(vec_a, vec_b))
+    dot_product = sum(a * b for a, b in zip(vec_a, vec_b, strict=True))
 
     # For unit vectors, dot product is in [-1, 1].
     # Clamp to [0, 1] for similarity (assuming unit-normalized vectors).

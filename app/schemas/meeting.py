@@ -12,7 +12,7 @@ from typing import Optional
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.entity import EntityTypeSchema, ResolutionStatusSchema
-from app.schemas.extraction import ExtractionResponse
+from app.schemas.extraction import ExtractionResponse, GroundingSummarySchema
 
 
 class MeetingIngestRequest(BaseModel):
@@ -251,6 +251,14 @@ class MeetingProcessingResponse(BaseModel):
     )
     worker_enabled: bool = Field(
         ..., description="Whether the background worker is enabled server-side."
+    )
+    grounding: Optional[GroundingSummarySchema] = Field(
+        default=None,
+        description=(
+            "Counts describing how the stored extraction's evidence was "
+            "verified against the transcript, or null for records stored "
+            "before grounding existed."
+        ),
     )
 
 

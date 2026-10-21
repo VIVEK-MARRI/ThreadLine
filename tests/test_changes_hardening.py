@@ -1,9 +1,7 @@
 """Stage 17.1 Hardening Tests for Organisation-Wide Change Intelligence Engine."""
 
-from datetime import datetime, timezone, timedelta
+from datetime import timedelta
 
-from app.models.entity import CanonicalEntity, EntityType, ResolutionStatus, EntityMention
-from app.models.meeting import Meeting
 from app.models.relationships import RelationshipType
 from app.models.organisation_change import OrganisationChangeType
 from tests.test_changes import (

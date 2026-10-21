@@ -1,0 +1,4 @@
+Kiran: Tuesday is joining the platform call from the Berlin office.
+Kiran: The standup is moving to the large room, because the small one is taken.
+Sol: Does anyone object to the room change?
+Kiran: No objection from me, it does not affect the sprint.

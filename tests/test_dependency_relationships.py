@@ -18,7 +18,6 @@ Coverage
 from datetime import datetime, timezone
 from typing import Optional
 
-import pytest
 
 from app.models.dependency import ExplicitDependency
 from app.models.entity import (
@@ -27,7 +26,7 @@ from app.models.entity import (
     EntityType,
     ResolutionStatus,
 )
-from app.models.relationships import EntityRelationshipGraph, RelationshipType
+from app.models.relationships import RelationshipType
 from app.repositories.dependency_repository import InMemoryDependencyRepository
 from app.repositories.entity_repository import InMemoryEntityRepository
 from app.repositories.mention_repository import InMemoryMentionRepository

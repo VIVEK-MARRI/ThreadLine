@@ -1,0 +1,27 @@
+{
+  "transcript_id": "dev-06",
+  "split": "dev",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "issue",
+      "description": "Customer escalation about a missing export",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "A customer escalated again about the missing export.",
+      "evidence_start": 6,
+      "evidence_end": 58
+    },
+    {
+      "fact_type": "task",
+      "description": "Produce a manual export for the customer if it cannot be fixed this week",
+      "owner": "Ravi",
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "I can do the manual export, but only if the support team sends the exact columns.",
+      "evidence_start": 255,
+      "evidence_end": 336
+    }
+  ]
+}

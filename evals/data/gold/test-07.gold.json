@@ -1,0 +1,37 @@
+{
+  "transcript_id": "test-07",
+  "split": "test",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "issue",
+      "description": "Mobile push certificate expiry broke push notifications for two days",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "The certificate expiry has broken the mobile push notifications for two days.",
+      "evidence_start": 76,
+      "evidence_end": 153
+    },
+    {
+      "fact_type": "task",
+      "description": "Rotate the mobile push certificates and add an expiry alert",
+      "owner": "Idris",
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "I will rotate the mobile push certificates and add an expiry alert.",
+      "evidence_start": 161,
+      "evidence_end": 228
+    },
+    {
+      "fact_type": "risk",
+      "description": "Notifications stay dark if the certificate rotation slips again",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "If the certificate rotation slips again, the notification service will stay dark.",
+      "evidence_start": 236,
+      "evidence_end": 317
+    }
+  ]
+}

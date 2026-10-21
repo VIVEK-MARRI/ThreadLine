@@ -67,7 +67,6 @@ Semantic constraints
 """
 
 import logging
-from typing import Optional
 
 from app.models.dependency import ExplicitDependency
 from app.models.dependency_graph import (

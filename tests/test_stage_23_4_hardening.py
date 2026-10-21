@@ -11,16 +11,13 @@ import hashlib
 import subprocess
 import sys
 import textwrap
-import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from pathlib import Path
 
 import pytest
 
 from app.extraction.fake_provider import FakeExtractionProvider
-from app.models.background_job import BackgroundJobStatus, BackgroundJobType
+from app.models.background_job import BackgroundJobStatus
 from app.models.dependency import ExplicitDependency
 from app.models.entity import (
     CanonicalEntity,
@@ -29,7 +26,6 @@ from app.models.entity import (
     ResolutionStatus,
 )
 from app.models.extraction import ExtractionResult
-from app.models.meeting import Meeting
 from app.models.natural_language import EvidenceItem, EvidenceType
 from app.models.relationships import RelationshipEvidenceType, RelationshipType
 from app.persistence.sqlite_store import SQLiteSourceStore

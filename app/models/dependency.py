@@ -25,7 +25,6 @@ statement was explicitly made in a meeting.  It does NOT prove that one entity
 will definitely block or cause another to fail.
 """
 
-from typing import Optional
 
 from pydantic import BaseModel, Field
 

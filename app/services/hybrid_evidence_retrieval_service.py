@@ -50,7 +50,6 @@ from typing import Optional
 
 from app.models.natural_language import (
     EvidenceItem,
-    EvidenceType,
     EntityResolutionResult,
     EntityResolutionStatus,
     QueryIntent,

@@ -1,0 +1,37 @@
+{
+  "transcript_id": "test-08",
+  "split": "test",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "issue",
+      "description": "Pricing experiment result is not trustworthy at the current sample size",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "The experiment shows a small lift, but the sample size was too small to trust.",
+      "evidence_start": 66,
+      "evidence_end": 144
+    },
+    {
+      "fact_type": "decision",
+      "description": "Do not ship the pricing change on the current evidence",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "We should not ship the pricing change on this evidence.",
+      "evidence_start": 152,
+      "evidence_end": 207
+    },
+    {
+      "fact_type": "decision",
+      "description": "Rerun the pricing experiment with a larger sample",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "We agreed to rerun the pricing experiment with a larger sample.",
+      "evidence_start": 215,
+      "evidence_end": 278
+    }
+  ]
+}

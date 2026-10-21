@@ -350,6 +350,7 @@ def submit_query(
         insufficient_evidence=result.insufficient_evidence,
         warnings=result.warnings,
         generated_at=result.generated_at,
+        abstention_reason=result.abstention_reason,
     )
 
 

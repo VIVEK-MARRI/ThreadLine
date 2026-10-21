@@ -50,10 +50,8 @@ Edge cases:
   D33. Text with both DEPENDS_ON and BLOCKS → both extracted correctly.
 """
 
-import pytest
 
 from app.dependency_extraction.keyword_extractor import (
-    ExtractedRelationStatement,
     _normalize_participant,
     extract_relationship_statements,
 )

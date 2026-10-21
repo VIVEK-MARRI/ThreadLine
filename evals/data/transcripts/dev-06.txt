@@ -1,0 +1,5 @@
+Lena: A customer escalated again about the missing export.
+Lena: They have been waiting for three weeks.
+Ravi: That is longer than the service level says.
+Lena: If we cannot fix the export this week, we might need to issue a manual export for them.
+Ravi: I can do the manual export, but only if the support team sends the exact columns.

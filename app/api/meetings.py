@@ -38,6 +38,7 @@ from app.schemas.extraction import (
     DecisionSchema,
     EvidenceSchema,
     ExtractionResponse,
+    GroundingSummarySchema,
     IssueSchema,
     RiskSchema,
     TaskSchema,
@@ -176,6 +177,35 @@ def _meeting_to_response(meeting: Meeting) -> MeetingResponse:
     )
 
 
+def _evidence_to_response(evidence) -> EvidenceSchema:
+    """Translate internal evidence provenance to the public evidence schema."""
+    return EvidenceSchema(
+        source_text=evidence.source_text,
+        transcript_start=evidence.transcript_start,
+        transcript_end=evidence.transcript_end,
+        match_type=evidence.match_type,
+        match_score=evidence.match_score,
+        speaker=evidence.speaker,
+        grounded=evidence.grounded,
+    )
+
+
+def _grounding_to_response(summary) -> GroundingSummarySchema | None:
+    """Translate the internal grounding summary to its public schema."""
+    if summary is None:
+        return None
+    return GroundingSummarySchema(
+        mode=summary.mode,
+        total_items=summary.total_items,
+        exact_matches=summary.exact_matches,
+        normalized_matches=summary.normalized_matches,
+        fuzzy_matches=summary.fuzzy_matches,
+        rejected_items=summary.rejected_items,
+        flagged_items=summary.flagged_items,
+        legacy_items=summary.legacy_items,
+    )
+
+
 def _extraction_to_response(result) -> ExtractionResponse:
     """Translate an ExtractionResult domain model to the API response schema."""
     return ExtractionResponse(
@@ -184,7 +214,7 @@ def _extraction_to_response(result) -> ExtractionResponse:
         issues=[
             IssueSchema(
                 description=i.description,
-                evidence=EvidenceSchema(source_text=i.evidence.source_text),
+                evidence=_evidence_to_response(i.evidence),
             )
             for i in result.issues
         ],
@@ -193,14 +223,14 @@ def _extraction_to_response(result) -> ExtractionResponse:
                 description=t.description,
                 owner=t.owner,
                 deadline=t.deadline,
-                evidence=EvidenceSchema(source_text=t.evidence.source_text),
+                evidence=_evidence_to_response(t.evidence),
             )
             for t in result.tasks
         ],
         decisions=[
             DecisionSchema(
                 description=d.description,
-                evidence=EvidenceSchema(source_text=d.evidence.source_text),
+                evidence=_evidence_to_response(d.evidence),
             )
             for d in result.decisions
         ],
@@ -208,10 +238,11 @@ def _extraction_to_response(result) -> ExtractionResponse:
             RiskSchema(
                 description=r.description,
                 severity=r.severity,
-                evidence=EvidenceSchema(source_text=r.evidence.source_text),
+                evidence=_evidence_to_response(r.evidence),
             )
             for r in result.risks
         ],
+        grounding=_grounding_to_response(result.grounding),
     )
 
 
@@ -248,6 +279,11 @@ def _processing_response(meeting_id, source_revision, consistency) -> MeetingPro
         semantic_revision=consistency["semantic_revision"],
         stale_mentions=int(consistency["stale_mentions"] or 0),
         worker_enabled=settings.background_worker_enabled,
+        grounding=(
+            GroundingSummarySchema(**consistency["grounding"])
+            if consistency.get("grounding")
+            else None
+        ),
     )
 
 

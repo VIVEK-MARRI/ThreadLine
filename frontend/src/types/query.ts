@@ -34,6 +34,13 @@ export interface QueryRequest {
   include_source_text?: boolean;
 }
 
+/** Why ThreadLine withheld a generated answer. */
+export type AbstentionReason =
+  | "no_evidence"
+  | "unclear_intent"
+  | "uncited_answer"
+  | "provider_marked_insufficient";
+
 export interface QueryResponse {
   query_id: string;
   question: string;
@@ -45,6 +52,11 @@ export interface QueryResponse {
   insufficient_evidence: boolean;
   warnings: string[];
   generated_at: string | null;
+  /**
+   * Machine-readable abstention reason. Optional: responses from a server
+   * that predates this field simply omit it.
+   */
+  abstention_reason?: AbstentionReason | null;
 }
 
 export interface QueryEvidenceResponse {

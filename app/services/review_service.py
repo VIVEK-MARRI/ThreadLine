@@ -1,0 +1,533 @@
+"""Human-in-the-Loop fact review workflow (Stage 51).
+
+The service owns the review state machine over the *actual* stored
+extraction facts.  It never modifies the extraction record: the original
+machine output and its Stage 37 evidence provenance are preserved, and a
+review decision is recorded beside them.
+
+State machine
+-------------
+    proposed  --confirm-->  confirmed
+    proposed  --reject-->   rejected
+    proposed  --edit-->     edited
+    confirmed --edit-->     edited
+    edited    --confirm-->  confirmed
+    edited    --reject-->   rejected
+    rejected  --confirm-->  confirmed      (a reviewer may reverse a rejection)
+    rejected  --edit-->     edited
+    confirmed --confirm-->  confirmed     (no-op: no new revision)
+    rejected  --reject-->   rejected       (no-op: no new revision)
+
+The two no-op rows are the idempotence rule: repeating the same decision
+does not append a duplicate revision and does not change the state.
+
+Any other transition request is rejected with
+:class:`InvalidReviewTransitionError`.
+
+Facts, identities and immutability
+----------------------------------
+- A fact's identity is derived from the stored extraction content
+  (:func:`app.models.review.compute_fact_id`), so it is stable across
+  repeated reads of the same stored extraction.
+- The review API can change the *structured fields* of a fact only
+  (description, and owner/deadline/severity where the fact type has them).
+  The evidence excerpt, its offsets, the grounding verdict, the match type,
+  the match score and the speaker are never writable.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from app.models.extraction import Evidence, ExtractionResult
+from app.models.review import (
+    EDITABLE_FIELDS,
+    FACT_VALUE_FIELDS,
+    ReviewAction,
+    ReviewRevision,
+    ReviewState,
+    ReviewStatus,
+    compute_fact_id,
+)
+from app.repositories.extraction_repository import AbstractExtractionRepository
+from app.repositories.review_repository import (
+    AbstractFactReviewRepository,
+    StaleReviewWriteError,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class FactReviewError(Exception):
+    """Base class for review errors (mapped to HTTP by the API layer)."""
+
+
+class FactNotFoundError(FactReviewError):
+    """The requested fact does not exist in the caller's scope."""
+
+
+class InvalidReviewTransitionError(FactReviewError):
+    """The requested review action is not allowed from the current status."""
+
+
+class InvalidFactPatchError(FactReviewError):
+    """The submitted edit contains an unknown, immutable or invalid field."""
+
+
+class ReviewConflictError(FactReviewError):
+    """The fact changed since it was read; the write was rejected."""
+
+
+class FactNotFound(FactReviewError):
+    """Alias kept for readability at call sites."""
+
+
+# ---------------------------------------------------------------------------
+# Field validation
+# ---------------------------------------------------------------------------
+
+def _validate_patch_value(field: str, value: Any) -> Any:
+    """Validate one submitted field value against the fact schema."""
+    if field == "description":
+        if not isinstance(value, str) or not value.strip():
+            raise InvalidFactPatchError("description must be a non-empty string")
+        return value.strip()
+    if field in ("owner", "deadline", "severity"):
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise InvalidFactPatchError(f"{field} must be a string or null")
+        cleaned = value.strip()
+        return cleaned or None
+    raise InvalidFactPatchError(f"field '{field}' cannot be edited")
+
+
+# ---------------------------------------------------------------------------
+# Extraction introspection
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ExtractedFact:
+    """One fact read out of a stored extraction result."""
+
+    fact_type: str
+    description: str
+    evidence: Evidence
+    owner: Optional[str] = None
+    deadline: Optional[str] = None
+    severity: Optional[str] = None
+
+    def values(self) -> dict[str, Any]:
+        return {
+            field: getattr(self, field)
+            for field in FACT_VALUE_FIELDS[self.fact_type]
+        }
+
+
+def iter_extracted_facts(result: ExtractionResult) -> list[ExtractedFact]:
+    """Return every fact of a stored extraction result, in a stable order."""
+    facts: list[ExtractedFact] = []
+    for fact_type, items in (
+        ("issue", result.issues),
+        ("task", result.tasks),
+        ("decision", result.decisions),
+        ("risk", result.risks),
+    ):
+        for item in items:
+            facts.append(
+                ExtractedFact(
+                    fact_type=fact_type,
+                    description=item.description,
+                    evidence=item.evidence,
+                    owner=getattr(item, "owner", None),
+                    deadline=getattr(item, "deadline", None),
+                    severity=getattr(item, "severity", None),
+                )
+            )
+    return facts
+
+
+def _fact_id_for(
+    fact: ExtractedFact, organisation_id: str, meeting_id: str, occurrence: int
+) -> str:
+    return compute_fact_id(
+        organisation_id=organisation_id,
+        meeting_id=meeting_id,
+        fact_type=fact.fact_type,
+        description=fact.description,
+        evidence_excerpt=fact.evidence.source_text,
+        evidence_start=fact.evidence.transcript_start,
+        evidence_end=fact.evidence.transcript_end,
+        occurrence=occurrence,
+    )
+
+
+def _occurrence_index(
+    fact: ExtractedFact, organisation_id: str, meeting_id: str, seen: dict[str, int]
+) -> int:
+    """Count identical siblings so byte-identical facts get distinct IDs."""
+    key = _fact_id_for(fact, organisation_id, meeting_id, 0)
+    index = seen.get(key, 0)
+    seen[key] = index + 1
+    return index
+
+
+# ---------------------------------------------------------------------------
+# Service
+# ---------------------------------------------------------------------------
+
+@dataclass
+class BulkReviewResult:
+    """The outcome of a bulk review operation."""
+
+    affected: int = 0
+    fact_ids: list[str] = field(default_factory=list)
+    skipped: list[dict] = field(default_factory=list)
+    revisions: list[ReviewRevision] = field(default_factory=list)
+
+
+class FactReviewService:
+    """The authoritative review workflow over stored extraction facts."""
+
+    def __init__(
+        self,
+        review_repository: AbstractFactReviewRepository,
+        extraction_repository: AbstractExtractionRepository,
+        *,
+        clock=None,
+    ) -> None:
+        self._reviews = review_repository
+        self._extractions = extraction_repository
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+
+    # -- helpers ----------------------------------------------------------
+
+    def _now(self) -> datetime:
+        return self._clock()
+
+    def _extraction_for(self, meeting_id: str) -> Optional[ExtractionResult]:
+        return self._extractions.get_by_meeting_id(meeting_id)
+
+    def ensure_states(self, meeting_id: str) -> list[ReviewState]:
+        """Materialise the review state of every fact of a meeting.
+
+        Facts that already have a state keep it.  Facts without one are
+        created as ``proposed`` — the machine's suggestion, with no human
+        decision attached.  The operation is idempotent.
+        """
+        result = self._extraction_for(meeting_id)
+        if result is None:
+            return []
+        now = self._now()
+        seen: dict[str, int] = {}
+        states: list[ReviewState] = []
+        for fact in iter_extracted_facts(result):
+            fact_id = _fact_id_for(
+                fact,
+                result.organisation_id,
+                meeting_id,
+                _occurrence_index(fact, result.organisation_id, meeting_id, seen),
+            )
+            existing = self._reviews.get_state(fact_id)
+            if existing is not None:
+                states.append(existing)
+                continue
+            state = ReviewState(
+                fact_id=fact_id,
+                meeting_id=meeting_id,
+                organisation_id=result.organisation_id,
+                fact_type=fact.fact_type,
+                status=ReviewStatus.PROPOSED,
+                effective_values=fact.values(),
+                original_values=fact.values(),
+                evidence_excerpt=fact.evidence.source_text,
+                evidence_start=fact.evidence.transcript_start,
+                evidence_end=fact.evidence.transcript_end,
+                match_type=fact.evidence.match_type,
+                match_score=fact.evidence.match_score,
+                speaker=fact.evidence.speaker,
+                grounded=fact.evidence.grounded,
+                legacy=False,
+                source_revision=int(result.source_revision or 1),
+                revision_version=1,
+                created_at=now,
+                updated_at=now,
+            )
+            revision = ReviewRevision(
+                revision_id=str(uuid.uuid4()),
+                fact_id=fact_id,
+                meeting_id=meeting_id,
+                organisation_id=result.organisation_id,
+                fact_type=fact.fact_type,
+                sequence=1,
+                action=ReviewAction.PROPOSED,
+                resulting_status=ReviewStatus.PROPOSED,
+                reviewer_user_id=None,
+                reviewed_at=now,
+                reason=None,
+                previous_values={},
+                resulting_values=fact.values(),
+                evidence_start=fact.evidence.transcript_start,
+                evidence_end=fact.evidence.transcript_end,
+                source_revision=int(result.source_revision or 1),
+                created_at=now,
+            )
+            self._reviews.apply_review(state, revision, expected_version=0)
+            states.append(state)
+        return states
+
+    def _state_for(self, fact_id: str) -> ReviewState:
+        state = self._reviews.get_state(fact_id)
+        if state is None:
+            raise FactNotFoundError(f"fact '{fact_id}' was not found")
+        return state
+
+    def _next_revision(
+        self,
+        state: ReviewState,
+        action: ReviewAction,
+        resulting_status: ReviewStatus,
+        reviewer_user_id: Optional[str],
+        reason: Optional[str],
+        previous_values: dict[str, Any],
+        resulting_values: dict[str, Any],
+    ) -> ReviewRevision:
+        now = self._now()
+        return ReviewRevision(
+            revision_id=str(uuid.uuid4()),
+            fact_id=state.fact_id,
+            meeting_id=state.meeting_id,
+            organisation_id=state.organisation_id,
+            fact_type=state.fact_type,
+            sequence=state.revision_version + 1,
+            action=action,
+            resulting_status=resulting_status,
+            reviewer_user_id=reviewer_user_id,
+            reviewed_at=now,
+            reason=reason,
+            previous_values=previous_values,
+            resulting_values=resulting_values,
+            evidence_start=state.evidence_start,
+            evidence_end=state.evidence_end,
+            source_revision=state.source_revision,
+            created_at=now,
+        )
+
+    def _commit(
+        self,
+        state: ReviewState,
+        new_status: ReviewStatus,
+        new_values: dict[str, Any],
+        action: ReviewAction,
+        reviewer_user_id: Optional[str],
+        reason: Optional[str],
+    ) -> ReviewState:
+        now = self._now()
+        previous_values = dict(state.effective_values)
+        revision = self._next_revision(
+            state=state,
+            action=action,
+            resulting_status=new_status,
+            reviewer_user_id=reviewer_user_id,
+            reason=reason,
+            previous_values=previous_values,
+            resulting_values=dict(new_values),
+        )
+        updated = state.model_copy(
+            update={
+                "status": new_status,
+                "effective_values": dict(new_values),
+                "reviewer_user_id": reviewer_user_id,
+                "reviewed_at": now,
+                "reason": reason,
+                "revision_version": state.revision_version + 1,
+                "updated_at": now,
+            }
+        )
+        try:
+            self._reviews.apply_review(
+                updated, revision, expected_version=state.revision_version
+            )
+        except StaleReviewWriteError as exc:
+            raise ReviewConflictError(str(exc)) from exc
+        return updated
+
+    # -- reads ------------------------------------------------------------
+
+    def list_reviewable_facts(
+        self,
+        meeting_id: str,
+        *,
+        status: Optional[str] = None,
+        fact_type: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[ReviewState]:
+        """List the reviewable facts of a meeting."""
+        self.ensure_states(meeting_id)
+        return self._reviews.list_states(
+            meeting_id=meeting_id,
+            status=status,
+            fact_type=fact_type,
+            limit=limit,
+            offset=offset,
+        )
+
+    def get_fact(self, fact_id: str) -> ReviewState:
+        """Return one fact's review state."""
+        return self._state_for(fact_id)
+
+    def get_history(self, fact_id: str) -> list[ReviewRevision]:
+        """Return one fact's append-only revision history, oldest first."""
+        self._state_for(fact_id)
+        return sorted(
+            self._reviews.list_revisions(fact_id), key=lambda revision: revision.sequence
+        )
+
+    def get_revision(self, revision_id: str) -> Optional[ReviewRevision]:
+        return self._reviews.get_revision(revision_id)
+
+    # -- decisions --------------------------------------------------------
+
+    def confirm(
+        self,
+        fact_id: str,
+        reviewer_user_id: Optional[str],
+        reason: Optional[str] = None,
+    ) -> ReviewState:
+        """Confirm a fact, or record a rejection reversal."""
+        state = self._state_for(fact_id)
+        if state.status == ReviewStatus.CONFIRMED:
+            # Idempotent: no duplicate revision, no state change.
+            return state
+        if state.status == ReviewStatus.REJECTED:
+            return self._commit(
+                state,
+                ReviewStatus.CONFIRMED,
+                dict(state.effective_values),
+                ReviewAction.CONFIRMED,
+                reviewer_user_id,
+                reason,
+            )
+        if state.status in (ReviewStatus.PROPOSED, ReviewStatus.EDITED):
+            return self._commit(
+                state,
+                ReviewStatus.CONFIRMED,
+                dict(state.effective_values),
+                ReviewAction.CONFIRMED,
+                reviewer_user_id,
+                reason,
+            )
+        raise InvalidReviewTransitionError(
+            f"cannot confirm a fact in status '{state.status.value}'"
+        )
+
+    def reject(
+        self,
+        fact_id: str,
+        reviewer_user_id: Optional[str],
+        reason: Optional[str] = None,
+    ) -> ReviewState:
+        """Reject a fact."""
+        state = self._state_for(fact_id)
+        if state.status == ReviewStatus.REJECTED:
+            # Idempotent: no duplicate revision, no state change.
+            return state
+        return self._commit(
+            state,
+            ReviewStatus.REJECTED,
+            dict(state.effective_values),
+            ReviewAction.REJECTED,
+            reviewer_user_id,
+            reason,
+        )
+
+    def edit(
+        self,
+        fact_id: str,
+        reviewer_user_id: Optional[str],
+        patch: dict[str, Any],
+        reason: Optional[str] = None,
+    ) -> ReviewState:
+        """Correct the permitted structured fields of a fact."""
+        state = self._state_for(fact_id)
+        if state.status == ReviewStatus.REJECTED:
+            raise InvalidReviewTransitionError(
+                "cannot edit a rejected fact; confirm it first"
+            )
+        if not patch:
+            raise InvalidFactPatchError("no fields to edit were supplied")
+        allowed = EDITABLE_FIELDS.get(state.fact_type, ())
+        for name, _value in patch.items():
+            if name in ("evidence", "evidence_excerpt", "transcript_start",
+                        "transcript_end", "match_type", "match_score", "speaker",
+                        "grounded", "source_text"):
+                raise InvalidFactPatchError(
+                    f"field '{name}' is evidence or provenance and cannot be edited"
+                )
+            if name not in allowed:
+                raise InvalidFactPatchError(
+                    f"field '{name}' cannot be edited for a {state.fact_type} fact; "
+                    f"editable fields are {list(allowed)}"
+                )
+        new_values = dict(state.effective_values)
+        for name, value in patch.items():
+            new_values[name] = _validate_patch_value(name, value)
+        return self._commit(
+            state,
+            ReviewStatus.EDITED,
+            new_values,
+            ReviewAction.EDITED,
+            reviewer_user_id,
+            reason,
+        )
+
+    def bulk_confirm(
+        self,
+        fact_ids: list[str],
+        reviewer_user_id: Optional[str],
+        reason: Optional[str] = None,
+    ) -> BulkReviewResult:
+        """Confirm a set of facts.
+
+        Every identifier must exist and be eligible.  Ineligible or unknown
+        identifiers are reported explicitly and are **not** silently skipped:
+        the operation reports what it did and what it could not do.
+        """
+        result = BulkReviewResult()
+        seen: set[str] = set()
+        for fact_id in fact_ids:
+            if fact_id in seen:
+                result.skipped.append(
+                    {"fact_id": fact_id, "reason": "duplicate identifier in request"}
+                )
+                continue
+            seen.add(fact_id)
+            try:
+                state = self._state_for(fact_id)
+            except FactNotFoundError:
+                result.skipped.append(
+                    {"fact_id": fact_id, "reason": "fact was not found"}
+                )
+                continue
+            if state.status == ReviewStatus.CONFIRMED:
+                result.skipped.append(
+                    {"fact_id": fact_id, "reason": "already confirmed"}
+                )
+                continue
+            try:
+                updated = self.confirm(fact_id, reviewer_user_id, reason)
+            except (InvalidReviewTransitionError, ReviewConflictError) as exc:
+                result.skipped.append({"fact_id": fact_id, "reason": str(exc)})
+                continue
+            result.affected += 1
+            result.fact_ids.append(fact_id)
+            result.revisions.append(
+                self._reviews.list_revisions(fact_id)[-1]
+            )
+            _ = updated
+        return result

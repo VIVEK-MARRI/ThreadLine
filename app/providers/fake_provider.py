@@ -29,7 +29,7 @@ To simulate a provider failure:
     provider = FakeNaturalLanguageAnswerProvider(raise_on_call=NLProviderError("boom"))
 """
 
-from app.models.natural_language import EvidenceContext, EvidenceItem, ProviderAnswer
+from app.models.natural_language import EvidenceContext, ProviderAnswer
 from app.providers.base import AbstractNaturalLanguageAnswerProvider, NLProviderError
 
 

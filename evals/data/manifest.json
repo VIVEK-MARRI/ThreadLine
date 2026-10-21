@@ -1,0 +1,206 @@
+{
+  "manifest_version": 1,
+  "dataset_id": "threadline-synthetic-v1",
+  "metric_definitions_version": "1",
+  "description": "Synthetic meeting transcripts with draft gold extraction labels. No real, personal or customer data is used.",
+  "splits": {
+    "dev": [
+      "dev-01",
+      "dev-02",
+      "dev-03",
+      "dev-04",
+      "dev-05",
+      "dev-06",
+      "dev-07",
+      "dev-08",
+      "dev-09",
+      "dev-10",
+      "dev-11",
+      "dev-12"
+    ],
+    "test": [
+      "test-01",
+      "test-02",
+      "test-03",
+      "test-04",
+      "test-05",
+      "test-06",
+      "test-07",
+      "test-08",
+      "test-09",
+      "test-10",
+      "test-11",
+      "test-12"
+    ]
+  },
+  "transcripts": {
+    "dev-01": {
+      "file": "transcripts/dev-01.txt",
+      "split": "dev",
+      "sha256": "d4fe9645e4b6d16ab177ae348819aab29d8dafcf7608987791d9bf91ec1fd6dd",
+      "review_status": "draft",
+      "gold_file": "gold/dev-01.gold.json"
+    },
+    "dev-02": {
+      "file": "transcripts/dev-02.txt",
+      "split": "dev",
+      "sha256": "004266b0711bcb4b814d710563d980e921538b9225fa7419f48e94888e218189",
+      "review_status": "draft",
+      "gold_file": "gold/dev-02.gold.json"
+    },
+    "dev-03": {
+      "file": "transcripts/dev-03.txt",
+      "split": "dev",
+      "sha256": "8461a12e69812aa92971c9addc297e1a50b3fd24d3297d58dafa62d3233fc712",
+      "review_status": "draft",
+      "gold_file": "gold/dev-03.gold.json"
+    },
+    "dev-04": {
+      "file": "transcripts/dev-04.txt",
+      "split": "dev",
+      "sha256": "bd7acda2d68f2aa4c3d7469b2c57b9afae8a91e1413c53318ec1ea5c3ee6ebcb",
+      "review_status": "draft",
+      "gold_file": "gold/dev-04.gold.json"
+    },
+    "dev-05": {
+      "file": "transcripts/dev-05.txt",
+      "split": "dev",
+      "sha256": "f9c03fcf67587356f16f19a93df5ebfa68a9c39292cf9c763d0f6c08caee772e",
+      "review_status": "draft",
+      "gold_file": "gold/dev-05.gold.json"
+    },
+    "dev-06": {
+      "file": "transcripts/dev-06.txt",
+      "split": "dev",
+      "sha256": "97f5201e72558db07760cb222dff5cd83a3c970b9f39e77d73d8fc112de42e67",
+      "review_status": "draft",
+      "gold_file": "gold/dev-06.gold.json"
+    },
+    "dev-07": {
+      "file": "transcripts/dev-07.txt",
+      "split": "dev",
+      "sha256": "87ecc084a523e0fa4b3720db8d5c1b0da6a4992bcc387e8c89159f053f3b5794",
+      "review_status": "draft",
+      "gold_file": "gold/dev-07.gold.json"
+    },
+    "dev-08": {
+      "file": "transcripts/dev-08.txt",
+      "split": "dev",
+      "sha256": "8e1c9d7b8fe65015b1d6f4579b43127ed52a8558c710ad5ec5a7edff9a6c8a9d",
+      "review_status": "draft",
+      "gold_file": "gold/dev-08.gold.json"
+    },
+    "dev-09": {
+      "file": "transcripts/dev-09.txt",
+      "split": "dev",
+      "sha256": "64e4992384b25e6d1a9f98621c26d9a8394121d385116e3cfb0f6f4c280413a1",
+      "review_status": "draft",
+      "gold_file": "gold/dev-09.gold.json"
+    },
+    "dev-10": {
+      "file": "transcripts/dev-10.txt",
+      "split": "dev",
+      "sha256": "9e0d3fde01180a83a8be659ce77eacc59f74c6df246b4f6650a31c8ffe487f2c",
+      "review_status": "draft",
+      "gold_file": "gold/dev-10.gold.json"
+    },
+    "dev-11": {
+      "file": "transcripts/dev-11.txt",
+      "split": "dev",
+      "sha256": "99eb17b08f17e826618ceba0d61e8c2e65d68a63cc4e5ad8c7d7e41091558a4c",
+      "review_status": "draft",
+      "gold_file": "gold/dev-11.gold.json"
+    },
+    "dev-12": {
+      "file": "transcripts/dev-12.txt",
+      "split": "dev",
+      "sha256": "cc598fef98944e7b5c4251268eb41f73d50ff32865655e0d43fc5af6a1ea92ca",
+      "review_status": "draft",
+      "gold_file": "gold/dev-12.gold.json"
+    },
+    "test-01": {
+      "file": "transcripts/test-01.txt",
+      "split": "test",
+      "sha256": "ddf163fee086dad2484efc3f248cd724f5cbe27f58758a903f4152630ffec593",
+      "review_status": "draft",
+      "gold_file": "gold/test-01.gold.json"
+    },
+    "test-02": {
+      "file": "transcripts/test-02.txt",
+      "split": "test",
+      "sha256": "4c05b9b69dd63fa419134cb648a94775541969dc127bc9d281debb73c0da72a7",
+      "review_status": "draft",
+      "gold_file": "gold/test-02.gold.json"
+    },
+    "test-03": {
+      "file": "transcripts/test-03.txt",
+      "split": "test",
+      "sha256": "82766256594a009cab447aedfb41f19a5f33ffbff2661c07cc02196a53d8ab05",
+      "review_status": "draft",
+      "gold_file": "gold/test-03.gold.json"
+    },
+    "test-04": {
+      "file": "transcripts/test-04.txt",
+      "split": "test",
+      "sha256": "bdaf692a2896bf9d75443f6fb9d9c2ac235882c199f94e56243d7a6a9ca68c1b",
+      "review_status": "draft",
+      "gold_file": "gold/test-04.gold.json"
+    },
+    "test-05": {
+      "file": "transcripts/test-05.txt",
+      "split": "test",
+      "sha256": "a8f66ac9995bd713a535c7840838d5248d6b895d8e28ca3bfb9c784caa4d3176",
+      "review_status": "draft",
+      "gold_file": "gold/test-05.gold.json"
+    },
+    "test-06": {
+      "file": "transcripts/test-06.txt",
+      "split": "test",
+      "sha256": "a944fe7fa5934757fb7f9d35b3df6ab50791b6c8e0a24afef145fb175e25fc7d",
+      "review_status": "draft",
+      "gold_file": "gold/test-06.gold.json"
+    },
+    "test-07": {
+      "file": "transcripts/test-07.txt",
+      "split": "test",
+      "sha256": "ef4b792b5d8d09bfeed1815d0fbc06e0b8a7ae31524bf85d8c9fcef2e69a2f5d",
+      "review_status": "draft",
+      "gold_file": "gold/test-07.gold.json"
+    },
+    "test-08": {
+      "file": "transcripts/test-08.txt",
+      "split": "test",
+      "sha256": "9e9d6bb27ec363f30e6db57e1d226169533470f9d9f98c49b616f4b2a0fbb92d",
+      "review_status": "draft",
+      "gold_file": "gold/test-08.gold.json"
+    },
+    "test-09": {
+      "file": "transcripts/test-09.txt",
+      "split": "test",
+      "sha256": "c53b9921d742922d832b243cb3a1c2a54d77a568ecf60f7ab0149bfd3f9d9c38",
+      "review_status": "draft",
+      "gold_file": "gold/test-09.gold.json"
+    },
+    "test-10": {
+      "file": "transcripts/test-10.txt",
+      "split": "test",
+      "sha256": "7193d2aa6c432c93841b07d03146ba54206545d78064507de0d97d08c85a7057",
+      "review_status": "draft",
+      "gold_file": "gold/test-10.gold.json"
+    },
+    "test-11": {
+      "file": "transcripts/test-11.txt",
+      "split": "test",
+      "sha256": "3a714ddb5295e9c6c62db0d1b2e916adeccf8d9c6f9f940e830992feddfe4af0",
+      "review_status": "draft",
+      "gold_file": "gold/test-11.gold.json"
+    },
+    "test-12": {
+      "file": "transcripts/test-12.txt",
+      "split": "test",
+      "sha256": "cbc9548e59324cb746ac30cc9a03d76ca5b65595410f16c5931e93efa4ed0a06",
+      "review_status": "draft",
+      "gold_file": "gold/test-12.gold.json"
+    }
+  }
+}

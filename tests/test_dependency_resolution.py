@@ -32,7 +32,6 @@ Entity service integration:
 
 from datetime import datetime, timezone
 
-import pytest
 
 from app.models.entity import CanonicalEntity, EntityMention, EntityType, ResolutionStatus
 from app.models.relationships import RelationshipType

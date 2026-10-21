@@ -1,0 +1,5 @@
+Sol: Should we ship the reporting revamp on the tenth?
+Jonas: If the reporting revamp slips, the finance close will slip with it.
+Sol: Then we should only ship the reporting revamp if the finance numbers are verified.
+Jonas: Agreed, conditional on the finance numbers being verified.
+Sol: There is also a risk that the reporting revamp competes with the billing migration for the same engineers.

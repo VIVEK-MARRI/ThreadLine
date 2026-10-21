@@ -5,7 +5,7 @@ import pytest
 from app.models.background_job import BackgroundJob, BackgroundJobType
 from app.repositories.background_job_repository import InMemoryBackgroundJobRepository
 from app.schemas.meeting import MeetingIngestRequest
-from app.services.background_worker_service import BackgroundWorkerService, PermanentJobError
+from app.services.background_worker_service import BackgroundWorkerService
 from app.services.meeting_processing_service import MeetingProcessingService
 from app.services.meeting_service import MeetingConflictError, MeetingService
 from app.repositories.meeting_repository import InMemoryMeetingRepository
@@ -32,7 +32,7 @@ def test_same_meeting_id_conflicting_payload_is_explicit():
 
 def test_missing_stage_handler_fails_without_checkpoint():
     repository = InMemoryBackgroundJobRepository()
-    job = repository.enqueue(BackgroundJob(job_id="MEETING_PROCESSING:m1", job_type=BackgroundJobType.MEETING_PROCESSING, payload_id="m1", created_at=datetime.now(timezone.utc)))
+    repository.enqueue(BackgroundJob(job_id="MEETING_PROCESSING:m1", job_type=BackgroundJobType.MEETING_PROCESSING, payload_id="m1", created_at=datetime.now(timezone.utc)))
     worker = BackgroundWorkerService(repository, {BackgroundJobType.MEETING_PROCESSING: lambda current: MeetingProcessingService(repository, {}).process(current)})
     result = worker.run_once(datetime.now(timezone.utc))
     assert result.status == "FAILED"

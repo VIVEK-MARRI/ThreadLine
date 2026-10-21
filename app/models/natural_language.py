@@ -36,7 +36,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 
 # ---------------------------------------------------------------------------
@@ -502,6 +502,35 @@ class ProviderAnswer(BaseModel):
 # NaturalLanguageAnswer
 # ---------------------------------------------------------------------------
 
+class AbstentionReason(str, Enum):
+    """Why ThreadLine did not present a generated answer (Stage 38).
+
+    The vocabulary is closed and machine-readable so clients can render an
+    honest explanation instead of guessing from prose.
+
+    NO_EVIDENCE
+        No usable evidence was available for the request.
+    UNCLEAR_INTENT
+        The system could not confidently identify a usable query intent and
+        no fallback could produce an answer.
+    UNCITED_ANSWER
+        Evidence was available, but the generated answer cited none of it
+        after validation, so the answer is withheld.
+    PROVIDER_MARKED_INSUFFICIENT
+        The answer provider explicitly declined to answer because the
+        evidence was insufficient.
+    """
+
+    NO_EVIDENCE = "no_evidence"
+    UNCLEAR_INTENT = "unclear_intent"
+    UNCITED_ANSWER = "uncited_answer"
+    PROVIDER_MARKED_INSUFFICIENT = "provider_marked_insufficient"
+
+
+# ---------------------------------------------------------------------------
+# NaturalLanguageAnswer
+# ---------------------------------------------------------------------------
+
 class NaturalLanguageAnswer(BaseModel):
     """A grounded, evidence-backed natural language answer.
 
@@ -563,6 +592,15 @@ class NaturalLanguageAnswer(BaseModel):
     warnings: list[str] = Field(
         default_factory=list,
         description="Warnings about entity resolution, evidence bounds, or citation issues.",
+    )
+
+    abstention_reason: Optional[AbstentionReason] = Field(
+        default=None,
+        description=(
+            "Machine-readable reason the answer was withheld, or null when "
+            "an answer was presented (or the abstention does not fit the "
+            "closed vocabulary)."
+        ),
     )
 
     generated_at: Optional[datetime] = Field(

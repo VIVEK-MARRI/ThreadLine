@@ -46,7 +46,6 @@ API endpoint tests (full stack via TestClient):
 """
 
 from datetime import datetime, timezone, timedelta
-from typing import Optional
 
 import pytest
 from fastapi.testclient import TestClient
@@ -59,7 +58,6 @@ from app.models.entity import (
 )
 from app.models.meeting import Meeting
 from app.models.insights import InsightType, InsightSeverity, INSIGHT_SEVERITY
-from app.models.temporal import TemporalState
 from app.repositories.entity_repository import InMemoryEntityRepository
 from app.repositories.meeting_repository import InMemoryMeetingRepository
 from app.repositories.mention_repository import InMemoryMentionRepository
@@ -482,7 +480,7 @@ def test_i19_running_service_twice_produces_identical_results():
     run2 = service.get_entity_insights("e1", current_time=current)
 
     assert len(run1) == len(run2)
-    for a, b in zip(run1, run2):
+    for a, b in zip(run1, run2, strict=True):
         assert a.insight_id == b.insight_id
         assert a.insight_type == b.insight_type
         assert a.title == b.title

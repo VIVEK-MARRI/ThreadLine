@@ -1,0 +1,17 @@
+{
+  "transcript_id": "dev-10",
+  "split": "dev",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "risk",
+      "description": "Token rotation may break the legacy partner integration",
+      "owner": null,
+      "deadline": null,
+      "severity": "medium",
+      "evidence_excerpt": "The partner integration still uses a shared long lived key, and rotating it might break their reporting.",
+      "evidence_start": 195,
+      "evidence_end": 299
+    }
+  ]
+}

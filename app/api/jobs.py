@@ -12,7 +12,6 @@ from app.repositories.background_job_repository import (
     SQLiteBackgroundJobRepository,
 )
 from app.services.background_worker_service import BackgroundJobScheduler
-from app.models.background_job import BackgroundJobType
 
 router = APIRouter(prefix="/health", tags=["Health"])
 

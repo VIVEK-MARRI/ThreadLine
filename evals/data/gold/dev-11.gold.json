@@ -1,0 +1,27 @@
+{
+  "transcript_id": "dev-11",
+  "split": "dev",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "decision",
+      "description": "Standardise on the shared logging library across services",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "we decided to standardise on the shared logging library across services.",
+      "evidence_start": 57,
+      "evidence_end": 129
+    },
+    {
+      "fact_type": "task",
+      "description": "Own the support rota from the start of next quarter",
+      "owner": "Tomas",
+      "deadline": "the start of next quarter",
+      "severity": null,
+      "evidence_excerpt": "I will take the support rota from the start of next quarter.",
+      "evidence_start": 218,
+      "evidence_end": 278
+    }
+  ]
+}

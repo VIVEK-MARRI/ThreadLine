@@ -46,7 +46,6 @@ API endpoint tests (full stack via TestClient):
 """
 
 from datetime import datetime, timezone, timedelta
-from typing import Optional
 
 import pytest
 from fastapi.testclient import TestClient
@@ -58,7 +57,7 @@ from app.models.entity import (
     ResolutionStatus,
 )
 from app.models.meeting import Meeting
-from app.models.memory import EntityMemory, MemoryFactType
+from app.models.memory import MemoryFactType
 from app.models.temporal import TemporalState
 from app.repositories.entity_repository import InMemoryEntityRepository
 from app.repositories.meeting_repository import InMemoryMeetingRepository

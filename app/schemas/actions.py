@@ -5,7 +5,6 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
-from app.models.actions import ActionType, ActionPriority
 
 
 from enum import Enum

@@ -39,7 +39,6 @@ from app.models.entity import (
     CanonicalEntity,
     EntityMention,
     EntityType,
-    ResolutionStatus,
 )
 from app.repositories.entity_repository import InMemoryEntityRepository
 from app.repositories.mention_repository import InMemoryMentionRepository
@@ -462,7 +461,6 @@ def _candidates_to_response(
     candidates: list,
 ) -> CandidatesResponse:
     """Translate (EntityMention, list[EntityCandidate]) to CandidatesResponse."""
-    from app.models.entity import EntityCandidate  # local import avoids circular at module level
 
     candidate_schemas = [
         EntityCandidateSchema(
@@ -485,7 +483,6 @@ def _scored_candidates_to_response(
     scored_candidates: list,
 ) -> ScoredCandidatesResponse:
     """Translate (EntityMention, list[ScoredEntityCandidate]) to ScoredCandidatesResponse."""
-    from app.models.entity import ScoredEntityCandidate  # local import avoids circular at module level
 
     scored_schemas = [
         ScoredEntityCandidateSchema(
@@ -734,7 +731,6 @@ def _impacts_to_response(
     entity_id: str, impacts: list
 ) -> EntityImpactResponse:
     """Translate list[EntityImpact] domain models to EntityImpactResponse."""
-    from app.models.impact import EntityImpact  # local import
 
     impact_schemas = [
         EntityImpactSchema(
@@ -1246,7 +1242,7 @@ def get_entity_memory(
         "mentions, resolution state, or triggers any pipeline stage."
     ),
 )
-def get_entity_timeline(
+def get_entity_temporal_timeline(
     entity_id: str,
     service: TemporalStateService = Depends(get_temporal_state_service),
     _auth: Authorisation = Depends(require_permission(Permission.ENTITY_READ)),

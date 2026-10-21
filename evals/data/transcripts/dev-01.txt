@@ -1,0 +1,6 @@
+Priya: Morning. The payment gateway migration is still blocked on the sandbox credentials.
+Ravi: We cannot get the sandbox credentials until the vendor reissues them.
+Priya: That is a problem, because the checkout rollout depends on the gateway work.
+Ravi: Understood. I will chase the vendor for the sandbox credentials today.
+Priya: We agreed to hold the checkout rollout until the gateway migration completes.
+Ravi: Agreed. Let us review it at the end of the sprint.

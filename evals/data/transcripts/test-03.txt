@@ -1,0 +1,4 @@
+Ivo: The inventory reconciliation failed again last night.
+Ivo: The failure is caused by the retired warehouse feed.
+Sena: I will rebuild the warehouse feed index by Thursday.
+Sena: Meanwhile the reconciliation should run in a degraded mode.

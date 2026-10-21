@@ -84,11 +84,11 @@ class OpenAIEmbeddingProvider(AbstractEmbeddingProvider):
         if self._client is None:
             try:
                 import openai
-            except ImportError:
+            except ImportError as exc:
                 raise EmbeddingProviderNotConfiguredError(
                     "openai library not installed. "
                     "Install with: pip install openai"
-                )
+                ) from exc
             self._client = openai.OpenAI(api_key=self._api_key)
         return self._client
 
@@ -140,9 +140,9 @@ class OpenAIEmbeddingProvider(AbstractEmbeddingProvider):
         except EmbeddingProviderResponseError:
             raise
         except ImportError as e:
-            raise EmbeddingProviderNotConfiguredError(str(e))
+            raise EmbeddingProviderNotConfiguredError(str(e)) from e
         except Exception as e:
-            raise EmbeddingError(f"OpenAI API error: {e}")
+            raise EmbeddingError(f"OpenAI API error: {e}") from e
 
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
         """Batch embedding via OpenAI API.
@@ -188,6 +188,6 @@ class OpenAIEmbeddingProvider(AbstractEmbeddingProvider):
         except EmbeddingProviderResponseError:
             raise
         except ImportError as e:
-            raise EmbeddingProviderNotConfiguredError(str(e))
+            raise EmbeddingProviderNotConfiguredError(str(e)) from e
         except Exception as e:
-            raise EmbeddingError(f"OpenAI API error: {e}")
+            raise EmbeddingError(f"OpenAI API error: {e}") from e

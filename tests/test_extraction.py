@@ -99,7 +99,11 @@ def _make_null_fields_result(meeting_id: str) -> ExtractionResult:
                 description="Look into the API.",
                 owner=None,       # not explicitly named in transcript
                 deadline=None,    # not explicitly stated
-                evidence=Evidence(source_text="Rahul said he would look into the API."),
+                # The excerpt must occur verbatim in MEETING_PAYLOAD's
+                # transcript: grounding rejects excerpts it cannot locate.
+                evidence=Evidence(
+                    source_text="Priya asked him to investigate the issue before Friday."
+                ),
             )
         ],
         issues=[],
@@ -158,7 +162,6 @@ def test_extract_meeting_returns_200_with_structured_result() -> None:
     """A valid POST /extract should return 200 with all extracted categories."""
     # We need the meeting_id before building the result, so we use a two-step
     # approach: ingest first, then configure the fake with the real id.
-    meeting_id_holder: list[str] = []
 
     class DeferredFakeProvider(FakeExtractionProvider):
         def extract(self, transcript, meeting_id):
@@ -401,7 +404,9 @@ def test_extraction_service_persists_result() -> None:
     meeting_service = MeetingService(repository=meeting_repo)
     request = MeetingIngestRequest(
         title="Sync",
-        transcript="Alice said we should postpone the launch.",
+        # The transcript must contain the excerpts the fixture quotes:
+        # grounding rejects an excerpt it cannot locate in the source.
+        transcript=MEETING_PAYLOAD["transcript"],
         meeting_date="2026-08-23T10:00:00Z",
     )
     meeting = meeting_service.ingest_meeting(request)

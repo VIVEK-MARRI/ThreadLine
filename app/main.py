@@ -27,6 +27,7 @@ from app.api.organisations import router as organisations_router
 from app.api.portfolio import router as portfolio_router
 from app.api.query import _semantic_repository
 from app.api.query import router as query_router
+from app.api.reviews import router as reviews_router
 from app.core.config import settings
 from app.models.background_job import BackgroundJobType
 from app.repositories.background_job_repository import StaleJobOwnershipError
@@ -482,6 +483,7 @@ app.include_router(changes_router, prefix=settings.api_v1_prefix)
 app.include_router(intelligence_router, prefix=settings.api_v1_prefix)
 app.include_router(query_router, prefix=settings.api_v1_prefix)
 app.include_router(jobs_router, prefix=settings.api_v1_prefix)
+app.include_router(reviews_router, prefix=settings.api_v1_prefix)
 
 
 # ---------------------------------------------------------------------------

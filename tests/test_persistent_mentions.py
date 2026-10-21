@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from app.models.entity import EntityMention, EntityType, ResolutionStatus
 from app.models.meeting import Meeting
 from app.persistence.sqlite_store import SQLiteSourceStore
-from app.repositories.sqlite_source_repositories import SQLiteEntityRepository, SQLiteMeetingRepository, SQLiteMentionRepository
+from app.repositories.sqlite_source_repositories import SQLiteMeetingRepository, SQLiteMentionRepository
 
 
 def test_mention_survives_restart_without_recalculation(tmp_path):

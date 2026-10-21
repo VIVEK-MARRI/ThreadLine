@@ -426,6 +426,7 @@ def test_s24_meeting_workspace_reads_are_tenant_scoped(client):
             "meeting_id", "source_revision", "status", "processing_complete",
             "is_current", "extraction_revision", "derived_revision",
             "semantic_revision", "stale_mentions", "worker_enabled",
+            "grounding",
         }
 
         extraction = client.get(f"/api/v1/meetings/{own_meeting}/extraction", headers=headers)
@@ -604,14 +605,17 @@ def test_s24_scoped_repository_views_enforce_isolation():
     from app.repositories.background_job_repository import InMemoryBackgroundJobRepository
     from app.repositories.semantic_index_repository import InMemorySemanticIndexRepository
 
+    from app.repositories.review_repository import InMemoryFactReviewRepository
     views_a = scope_repositories(
         "org-a", meetings=InMemoryMeetingRepository(), extractions=InMemoryExtractionRepository(),
         entities=entities, mentions=mentions, dependencies=deps,
-        jobs=InMemoryBackgroundJobRepository(), semantic=InMemorySemanticIndexRepository())
+        jobs=InMemoryBackgroundJobRepository(), semantic=InMemorySemanticIndexRepository(),
+        reviews=InMemoryFactReviewRepository())
     views_b = scope_repositories(
         "org-b", meetings=InMemoryMeetingRepository(), extractions=InMemoryExtractionRepository(),
         entities=entities, mentions=mentions, dependencies=deps,
-        jobs=InMemoryBackgroundJobRepository(), semantic=InMemorySemanticIndexRepository())
+        jobs=InMemoryBackgroundJobRepository(), semantic=InMemorySemanticIndexRepository(),
+        reviews=InMemoryFactReviewRepository())
 
     from app.models.entity import CanonicalEntity, EntityType
     views_a.entities.create(CanonicalEntity(
@@ -731,8 +735,10 @@ def test_s24_migration_v4_to_v5_preserves_data_in_bootstrap_org(tmp_path):
         DROP TABLE security_events;
         DROP TABLE users;
         DROP TABLE organisations;
-        DELETE FROM schema_version WHERE version IN (5, 6);
-        """
+            DROP TABLE IF EXISTS fact_reviews;
+            DROP TABLE IF EXISTS fact_review_revisions;
+            DELETE FROM schema_version WHERE version IN (5, 6, 7, 8);
+            """
     )
     seed._connection.commit()
     assert seed.migration_version() == 4
@@ -740,7 +746,7 @@ def test_s24_migration_v4_to_v5_preserves_data_in_bootstrap_org(tmp_path):
 
     store = SQLiteSourceStore(legacy)
     try:
-        assert store.migration_version() == SCHEMA_VERSION == 6
+        assert store.migration_version() == SCHEMA_VERSION
         meeting_row = store._connection.execute(
             "SELECT organisation_id, source_revision FROM meetings WHERE meeting_id = 'm-legacy'").fetchone()
         assert tuple(meeting_row) == ("default", 2)

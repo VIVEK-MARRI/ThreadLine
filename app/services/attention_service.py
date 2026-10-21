@@ -66,7 +66,6 @@ from app.models.attention import (
     ATTENTION_LEVEL_ORDER,
     INSIGHT_TYPE_TO_REASON,
     REASON_SCORES,
-    AttentionLevel,
     AttentionReason,
     EntityAttention,
     compute_attention_level,

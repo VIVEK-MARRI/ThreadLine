@@ -1,0 +1,37 @@
+{
+  "transcript_id": "test-03",
+  "split": "test",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "issue",
+      "description": "Inventory reconciliation failed again last night",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "The inventory reconciliation failed again last night.",
+      "evidence_start": 5,
+      "evidence_end": 58
+    },
+    {
+      "fact_type": "issue",
+      "description": "Reconciliation failure is caused by the retired warehouse feed",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "The failure is caused by the retired warehouse feed.",
+      "evidence_start": 64,
+      "evidence_end": 116
+    },
+    {
+      "fact_type": "task",
+      "description": "Rebuild the warehouse feed index",
+      "owner": "Sena",
+      "deadline": "by Thursday",
+      "severity": null,
+      "evidence_excerpt": "I will rebuild the warehouse feed index by Thursday.",
+      "evidence_start": 123,
+      "evidence_end": 175
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+Tomas: We need to talk about the billing migration cutover.
+Tomas: The billing migration cutover is scheduled for the first Tuesday of the month.
+Lena: The first Tuesday collides with the invoice run in the finance system.
+Lena: We might slip the cutover by one week to avoid the collision.
+Tomas: If we slip the cutover, the finance close slips too, so that is a medium risk.
+Lena: Then the cutover should happen after the invoice run, and not before.
+Tomas: Agreed, the billing migration cutover moves to after the invoice run.
+Ines: There is also a high risk that the customer facing invoice emails go out twice.
+Ines: I will add a reconciliation report for the invoice emails before the cutover.

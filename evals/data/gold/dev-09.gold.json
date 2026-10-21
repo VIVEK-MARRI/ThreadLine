@@ -1,0 +1,47 @@
+{
+  "transcript_id": "dev-09",
+  "split": "dev",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "issue",
+      "description": "Customer data migration is not finished",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "The customer data migration is still not finished.",
+      "evidence_start": 7,
+      "evidence_end": 57
+    },
+    {
+      "fact_type": "task",
+      "description": "Finish the customer data migration",
+      "owner": "Nadia",
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "Nadia will finish the migration and Felix will review the mapping script by Tuesday.",
+      "evidence_start": 322,
+      "evidence_end": 406
+    },
+    {
+      "fact_type": "task",
+      "description": "Review the mapping script for the data migration",
+      "owner": "Felix",
+      "deadline": "by Tuesday",
+      "severity": null,
+      "evidence_excerpt": "Nadia will finish the migration and Felix will review the mapping script by Tuesday.",
+      "evidence_start": 322,
+      "evidence_end": 406
+    },
+    {
+      "fact_type": "issue",
+      "description": "Migration runbook states the wrong cutover date",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "the migration runbook still says the cutover date is the ninth, but the release train moved to the sixteenth.",
+      "evidence_start": 427,
+      "evidence_end": 536
+    }
+  ]
+}

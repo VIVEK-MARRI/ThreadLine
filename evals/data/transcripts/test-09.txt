@@ -1,0 +1,2 @@
+Ravi: The data retention job is deleting the archived events too early.
+Ravi: The archived events should be kept for two years, not thirty days.

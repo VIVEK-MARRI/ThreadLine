@@ -23,6 +23,10 @@ extracted deterministically from evidence, every change is derived from verified
 state transitions, and every answer points back to the meetings that support it.
 When evidence is insufficient, ThreadLine abstains instead of guessing.
 
+Every extracted excerpt is verified against the source transcript before it is
+trusted: a quotation that cannot be located in the meeting is rejected (or
+flagged for review) and never becomes a fact.
+
 <p align="center">
   <a href="https://threadline-7vzq.onrender.com/"><img src="https://img.shields.io/badge/TRY_THE_LIVE_DEMO-ThreadLine-success?style=for-the-badge" alt="Try the live ThreadLine demo"></a>
 </p>
@@ -240,6 +244,9 @@ Then log in and pass the bearer token with your organisation via the
 # Backend (fake providers — no LLM key needed)
 python -m pytest -q
 
+# Coverage (needs: pip install pytest-cov)
+python -m pytest -q --cov=app --cov-report=term
+
 # Frontend: typecheck, unit tests, production build
 cd frontend
 npx tsc --noEmit
@@ -248,7 +255,16 @@ npm run build
 
 # End-to-end (Playwright, real backend + production build)
 npm run test:e2e
+
+# Lint (optional; needs: pip install ruff==0.16.7)
+cd ..
+python -m ruff check app scripts tests evals
 ```
+
+CI runs the backend suite, the frontend typecheck/tests/build, the Playwright
+suite, and the pinned ruff lint — see [ci.yml](.github/workflows/ci.yml). The
+lint policy (selected rules and the single justified ignore) lives in
+[ruff.toml](ruff.toml); `AGENTS.md` records the verified baseline.
 
 ## API overview
 
@@ -284,7 +300,7 @@ All routes live under `/api/v1` and require authentication after bootstrap.
 
 - [DEPLOYMENT.md](DEPLOYMENT.md) — runtime model, configuration, operations
 - [.env.example](.env.example) — all environment options
-- [STAGE_35_FINAL_REPORT.md](STAGE_35_FINAL_REPORT.md) — latest landing-page work
+- [evals/README.md](evals/README.md) — evaluation harness: methodology, metric definitions, how to run it
 - [Interactive API docs](http://localhost:8000/docs) — served by the running backend
 
 ## License

@@ -8,6 +8,7 @@ so a backend shape drift breaks this run instead of a silent UI bug.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 from collections.abc import Iterator
 
 import pytest
@@ -408,3 +409,227 @@ def test_intelligence_workspace_acceptance_contract(client):
         meeting["meeting_id"]: meeting["title"] for meeting in meetings.json()["meetings"]
     }
     assert meeting_titles[blocked_meeting] == f"Blocked Review {slug}"
+
+def test_frontend_extraction_grounding_contract(client):
+    """The extraction response must carry the provenance the frontend types declare.
+
+    This is a live cross-check against the real backend: the response shape
+    asserted here is exactly what frontend/src/types/meetings.ts declares for
+    ExtractionEvidence and GroundingSummary.
+    """
+    from app.api import meetings as meetings_api
+    from app.extraction.fake_provider import FakeExtractionProvider
+    from app.models.extraction import Evidence, ExtractionResult, Issue
+
+    slug = _tag("fe")
+    boot = client.post("/api/v1/auth/bootstrap", json={
+        "organisation_name": f"Grounding {slug}",
+        "slug": slug,
+        "admin_email": f"{_tag('admin')}@x.io",
+        "password": "strong-password-1",
+    })
+    assert boot.status_code == 201, boot.text
+    data = boot.json()
+    NOW["users"].append(data["user"]["user_id"])
+    NOW["orgs"].append(data["organisation"]["organisation_id"])
+
+    session = client.post("/api/v1/auth/login", json={
+        "email": data["user"]["email"],
+        "password": "strong-password-1",
+    })
+    assert session.status_code == 200, session.text
+    token = session.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    transcript = (
+        "Rahul: we are still blocked on the payment gateway. "
+        "Priya: the launch depends on it."
+    )
+    excerpt = "we are still blocked on the payment gateway."
+
+    # A deterministic provider stands in for the LLM so the contract can be
+    # checked without network access.  Only the provider is replaced: the
+    # tenant-scoped repositories, persistence and consistency path stay real.
+    canned = ExtractionResult(
+        meeting_id="placeholder",
+        extracted_at=datetime.now(tz=timezone.utc),
+        issues=[Issue(description="blocked", evidence=Evidence(source_text=excerpt))],
+    )
+    original_provider = meetings_api._extraction_provider
+    meetings_api._extraction_provider = FakeExtractionProvider(result=canned)
+    try:
+        meeting = client.post("/api/v1/meetings", json={
+            "title": "Grounding sync",
+            "transcript": transcript,
+            "meeting_date": "2026-08-23T10:00:00Z",
+            "participants": ["Rahul", "Priya"],
+        }, headers=headers)
+        assert meeting.status_code == 201, meeting.text
+        meeting_id = meeting.json()["meeting_id"]
+
+        extracted = client.post(f"/api/v1/meetings/{meeting_id}/extract", headers=headers)
+        assert extracted.status_code == 200, extracted.text
+        body = extracted.json()
+
+        # ExtractionEvidence in frontend/src/types/meetings.ts.
+        evidence = body["issues"][0]["evidence"]
+        assert set(evidence) == {
+            "source_text",
+            "transcript_start",
+            "transcript_end",
+            "match_type",
+            "match_score",
+            "speaker",
+            "grounded",
+        }
+        assert evidence["source_text"] == excerpt
+        assert evidence["match_type"] == "exact"
+        assert evidence["grounded"] is True
+        assert evidence["match_score"] == 1.0
+        assert evidence["speaker"] == "Rahul"
+        assert evidence["transcript_start"] == transcript.index(excerpt)
+        assert evidence["transcript_end"] == evidence["transcript_start"] + len(excerpt)
+
+        # GroundingSummary in frontend/src/types/meetings.ts.
+        grounding = body["grounding"]
+        assert set(grounding) == {
+            "mode",
+            "total_items",
+            "exact_matches",
+            "normalized_matches",
+            "fuzzy_matches",
+            "rejected_items",
+            "flagged_items",
+            "legacy_items",
+        }
+        assert grounding["mode"] == "strict"
+        assert grounding["total_items"] == 1
+        assert grounding["exact_matches"] == 1
+        assert grounding["rejected_items"] == 0
+
+        # The processing result exposes the same additive summary.
+        processing = client.get(
+            f"/api/v1/meetings/{meeting_id}/processing", headers=headers
+        )
+        assert processing.status_code == 200, processing.text
+        assert "grounding" in processing.json()
+        assert processing.json()["grounding"]["exact_matches"] == 1
+    finally:
+        meetings_api._extraction_provider = original_provider
+        app.dependency_overrides.clear()
+
+def test_fact_review_contract_shapes(client):
+    """The review API must expose exactly the fields the frontend types declare."""
+    slug = _tag("review-contract")
+    boot = client.post("/api/v1/auth/bootstrap", json={
+        "organisation_name": f"Review {slug}",
+        "slug": slug,
+        "admin_email": f"{_tag('admin')}@x.io",
+        "password": "strong-password-1",
+    })
+    assert boot.status_code == 201, boot.text
+    data = boot.json()
+    NOW["users"].append(data["user"]["user_id"])
+    NOW["orgs"].append(data["organisation"]["organisation_id"])
+    org_id = data["organisation"]["organisation_id"]
+    headers = {
+        "Authorization": f"Bearer {data['token']['access_token']}",
+        "X-Organisation-ID": org_id,
+    }
+
+    # Store an extraction result for a meeting, as the pipeline would.
+    from app.api.meetings import _extraction_repository
+    from app.models.extraction import Decision, Evidence, ExtractionResult, Issue
+
+    excerpt = "The review contract gateway is still blocked."
+    _extraction_repository.save(ExtractionResult(
+        meeting_id=f"review-{slug}",
+        extracted_at=datetime.now(tz=timezone.utc),
+        source_revision=1,
+        organisation_id=org_id,
+        issues=[Issue(
+            description="The gateway is blocked.",
+            evidence=Evidence(
+                source_text=excerpt,
+                transcript_start=0,
+                transcript_end=len(excerpt),
+                match_type="exact",
+                match_score=1.0,
+                speaker="Rahul",
+                grounded=True,
+            ),
+        )],
+        decisions=[Decision(
+            description="Hold the rollout.",
+            evidence=Evidence(source_text=excerpt),
+        )],
+    ))
+
+    listing = client.get(
+        f"/api/v1/reviews/meetings/review-{slug}/facts", headers=headers
+    )
+    assert listing.status_code == 200, listing.text
+    body = listing.json()
+    assert set(body) == {
+        "meeting_id", "facts", "returned_count", "total_count", "limit", "offset",
+    }
+    assert body["returned_count"] == 2
+
+    fact = body["facts"][0]
+    # Exactly the fields frontend/src/types/review.ts declares.
+    assert set(fact) == {
+        "fact_id",
+        "meeting_id",
+        "fact_type",
+        "status",
+        "values",
+        "original_values",
+        "evidence_excerpt",
+        "transcript_start",
+        "transcript_end",
+        "match_type",
+        "match_score",
+        "speaker",
+        "grounded",
+        "legacy",
+        "reviewer_user_id",
+        "reviewed_at",
+        "reason",
+        "revision_version",
+        "source_revision",
+    }
+    assert fact["status"] in ("proposed", "confirmed", "rejected", "edited")
+    assert isinstance(fact["grounded"], bool)
+    assert isinstance(fact["revision_version"], int)
+
+    detail = client.get(
+        f"/api/v1/reviews/facts/{fact['fact_id']}", headers=headers
+    )
+    assert detail.status_code == 200, detail.text
+    detail_body = detail.json()
+    assert set(detail_body) == set(fact) | {"history"}
+    assert isinstance(detail_body["history"], list)
+    assert set(detail_body["history"][0]) == {
+        "revision_id",
+        "fact_id",
+        "sequence",
+        "action",
+        "resulting_status",
+        "reviewer_user_id",
+        "reviewed_at",
+        "reason",
+        "previous_values",
+        "resulting_values",
+    }
+
+    confirmed = client.post(
+        f"/api/v1/reviews/facts/{fact['fact_id']}/confirm",
+        json={"reason": "checked"},
+        headers=headers,
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    action_body = confirmed.json()
+    assert set(action_body) == {"fact", "revision"}
+    assert action_body["fact"]["status"] == "confirmed"
+    assert action_body["fact"]["reviewer_user_id"] == data["user"]["user_id"]
+    assert action_body["revision"]["action"] == "confirmed"

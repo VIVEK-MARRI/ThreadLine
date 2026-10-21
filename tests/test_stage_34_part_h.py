@@ -33,7 +33,6 @@ from app.models.natural_language import EvidenceContext
 from app.providers.base import (
     NLProviderError,
     NLProviderNotConfiguredError,
-    NLProviderResponseError,
 )
 from app.providers.embedding_base import (
     EmbeddingError,

@@ -22,7 +22,6 @@ Coverage
 
 from datetime import datetime, timezone, timedelta
 
-import pytest
 
 from app.models.dependency import ExplicitDependency
 from app.models.entity import CanonicalEntity, EntityMention, EntityType, ResolutionStatus

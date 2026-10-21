@@ -12,7 +12,7 @@ def test_crashed_worker_job_is_recovered_by_new_worker(tmp_path):
     repository = SQLiteBackgroundJobRepository(SQLiteSourceStore(tmp_path / "source.db"), clock)
     scheduler = BackgroundJobScheduler(repository, max_attempts=3)
     job = scheduler.enqueue(BackgroundJobType.MEETING_PROCESSING, "m1")
-    claim_time = clock.advance(minutes=1)
+    clock.advance(minutes=1)
     repository.claim(job.job_id, "crashed-worker", 10)
     recover_time = clock.advance(seconds=11)
     worker = BackgroundWorkerService(

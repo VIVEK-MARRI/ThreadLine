@@ -16,11 +16,59 @@ from pydantic import BaseModel, Field
 # ---------------------------------------------------------------------------
 
 class EvidenceSchema(BaseModel):
-    """Supporting transcript text for an extracted fact."""
+    """Supporting transcript text for an extracted fact.
+
+    The provenance fields are additive: clients that ignore them keep
+    working, and clients that read them can tell a verified excerpt from one
+    that could not be located in the transcript.
+    """
 
     source_text: str = Field(
         ...,
         description="Verbatim or near-verbatim excerpt from the transcript.",
+    )
+    transcript_start: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Inclusive character offset of the excerpt in the original "
+            "transcript, or null when the excerpt was never located."
+        ),
+    )
+    transcript_end: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Exclusive character offset of the excerpt in the original "
+            "transcript, or null when the excerpt was never located."
+        ),
+    )
+    match_type: Optional[str] = Field(
+        default=None,
+        description=(
+            "How the excerpt was located: 'exact', 'normalized', 'fuzzy', "
+            "'unverified', or 'legacy'."
+        ),
+    )
+    match_score: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Confidence of the located match, or null when unverified.",
+    )
+    speaker: Optional[str] = Field(
+        default=None,
+        description=(
+            "Speaker label detected on the transcript line containing the "
+            "excerpt, or null when none was present."
+        ),
+    )
+    grounded: bool = Field(
+        default=False,
+        description=(
+            "True only when the excerpt was located and verified against the "
+            "original transcript."
+        ),
     )
 
     model_config = {
@@ -30,6 +78,30 @@ class EvidenceSchema(BaseModel):
             ]
         }
     }
+
+
+class GroundingSummarySchema(BaseModel):
+    """Counts describing how one extraction's evidence was verified."""
+
+    mode: str = Field(
+        default="strict",
+        description="Grounding policy applied ('strict' or 'flag').",
+    )
+    total_items: int = Field(default=0, ge=0, description="Items returned by extraction.")
+    exact_matches: int = Field(default=0, ge=0, description="Items located verbatim.")
+    normalized_matches: int = Field(
+        default=0, ge=0, description="Items located after formatting normalisation."
+    )
+    fuzzy_matches: int = Field(default=0, ge=0, description="Items located by similarity.")
+    rejected_items: int = Field(
+        default=0, ge=0, description="Items rejected because no location was found."
+    )
+    flagged_items: int = Field(
+        default=0, ge=0, description="Items retained for review with grounded=false."
+    )
+    legacy_items: int = Field(
+        default=0, ge=0, description="Pre-existing items whose provenance was never verified."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -72,6 +144,13 @@ class ExtractionResponse(BaseModel):
     tasks: list[TaskSchema] = Field(default_factory=list)
     decisions: list[DecisionSchema] = Field(default_factory=list)
     risks: list[RiskSchema] = Field(default_factory=list)
+    grounding: Optional[GroundingSummarySchema] = Field(
+        default=None,
+        description=(
+            "Counts describing how this extraction's evidence was verified, "
+            "or null for records stored before grounding existed."
+        ),
+    )
 
     model_config = {
         "json_schema_extra": {

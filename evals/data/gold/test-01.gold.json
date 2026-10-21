@@ -1,0 +1,37 @@
+{
+  "transcript_id": "test-01",
+  "split": "test",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "issue",
+      "description": "Reporting revamp blocked on the finance export",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "The reporting revamp is still blocked on the finance export.",
+      "evidence_start": 6,
+      "evidence_end": 66
+    },
+    {
+      "fact_type": "issue",
+      "description": "Finance export cannot finish until the ledger mapping is signed off",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "Finance cannot finish the export until the ledger mapping is signed off.",
+      "evidence_start": 73,
+      "evidence_end": 145
+    },
+    {
+      "fact_type": "task",
+      "description": "Sign off the ledger mapping once finance confirms the column list",
+      "owner": "Noor",
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "I will sign off the ledger mapping once finance confirms the column list.",
+      "evidence_start": 222,
+      "evidence_end": 295
+    }
+  ]
+}

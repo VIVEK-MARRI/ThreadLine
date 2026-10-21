@@ -91,7 +91,6 @@ from typing import Optional
 
 from app.models.insights import (
     EntityInsight,
-    InsightSeverity,
     InsightType,
     INSIGHT_SEVERITY,
 )

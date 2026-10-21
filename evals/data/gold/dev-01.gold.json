@@ -1,0 +1,47 @@
+{
+  "transcript_id": "dev-01",
+  "split": "dev",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "issue",
+      "description": "Payment gateway migration blocked on sandbox credentials",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "The payment gateway migration is still blocked on the sandbox credentials.",
+      "evidence_start": 16,
+      "evidence_end": 90
+    },
+    {
+      "fact_type": "issue",
+      "description": "Sandbox credentials unavailable until vendor reissues them",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "We cannot get the sandbox credentials until the vendor reissues them.",
+      "evidence_start": 97,
+      "evidence_end": 166
+    },
+    {
+      "fact_type": "task",
+      "description": "Chase the vendor for the sandbox credentials",
+      "owner": "Ravi",
+      "deadline": "today",
+      "severity": null,
+      "evidence_excerpt": "I will chase the vendor for the sandbox credentials today.",
+      "evidence_start": 269,
+      "evidence_end": 327
+    },
+    {
+      "fact_type": "decision",
+      "description": "Hold the checkout rollout until the gateway migration completes",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "We agreed to hold the checkout rollout until the gateway migration completes.",
+      "evidence_start": 335,
+      "evidence_end": 412
+    }
+  ]
+}

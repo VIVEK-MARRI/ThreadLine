@@ -48,6 +48,50 @@ jobs:
       - run: python -m pytest -q
 
   # ─────────────────────────────────────────────────────────
+  # Lint: ruff against the repository policy (ruff.toml)
+  # ─────────────────────────────────────────────────────────
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install pinned ruff
+        run: pip install ruff==0.16.7
+      - name: Ruff check (app scripts tests evals)
+        run: ruff check app scripts tests evals
+
+  # ─────────────────────────────────────────────────────────
+  # Evaluation harness: metric tests + an offline smoke run.
+  # Deterministic, fast and offline: no API key, no live model.
+  # ─────────────────────────────────────────────────────────
+  evaluation:
+    name: Evaluation harness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Evaluation metric and dataset tests
+        run: python -m pytest tests/test_eval_metrics.py tests/test_eval_dataset.py -q
+      - name: Offline fake-provider smoke evaluation
+        run: |
+          python -m evals.run_extraction --provider fake --split dev
+          python -m evals.run_qa --provider fake --split dev
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evaluation-reports
+          path: evals/reports
+          retention-days: 14
+
+  # ─────────────────────────────────────────────────────────
   # Browser: Playwright E2E against real backend
   # ─────────────────────────────────────────────────────────
   browser:

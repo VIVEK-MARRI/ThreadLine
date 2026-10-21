@@ -1,0 +1,4 @@
+Bram: The reporting revamp is still blocked on the finance export.
+Bram: Finance cannot finish the export until the ledger mapping is signed off.
+Noor: Then the reporting revamp will not be ready for the board pack.
+Noor: I will sign off the ledger mapping once finance confirms the column list.

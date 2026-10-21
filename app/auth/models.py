@@ -55,6 +55,14 @@ class Permission(str, Enum):
     PROCESSING_RUN = "PROCESSING_RUN"
     JOB_READ = "JOB_READ"
     DIAGNOSTICS_READ = "DIAGNOSTICS_READ"
+    FACT_REVIEW = "FACT_REVIEW"
+    """Review extracted facts: confirm, reject or correct them.
+
+    The grant table below gives this to OWNER and ADMIN.  MEMBER does not
+    receive it: reviewing an AI-extracted fact changes what the
+    organisation treats as true, so it is an editorial act, not a reading
+    one.
+    """
 
 
 ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {

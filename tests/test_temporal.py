@@ -108,9 +108,9 @@ API endpoint (GET /api/v1/entities/{entity_id}/timeline):
 """
 
 from datetime import datetime, timezone, timedelta
-from typing import Optional
 
 import pytest
+from dataclasses import FrozenInstanceError
 from fastapi.testclient import TestClient
 
 from app.models.entity import (
@@ -852,7 +852,7 @@ class TestTemporalStateService:
         assert tl1.current_state == tl2.current_state
         assert tl1.observation_count == tl2.observation_count
         assert tl1.transition_count == tl2.transition_count
-        for obs1, obs2 in zip(tl1.timeline, tl2.timeline):
+        for obs1, obs2 in zip(tl1.timeline, tl2.timeline, strict=True):
             assert obs1.interpreted_state == obs2.interpreted_state
             assert obs1.transition_occurred == obs2.transition_occurred
 
@@ -1341,5 +1341,5 @@ def test_transition_result_is_frozen_dataclass():
         is_valid=True,
         reason=None,
     )
-    with pytest.raises(Exception):  # FrozenInstanceError
+    with pytest.raises(FrozenInstanceError):  # FrozenInstanceError
         result.current_state = TemporalState.RESOLVED  # type: ignore[misc]

@@ -127,6 +127,46 @@ def compare_processing_revisions(first: str | None, second: str | None) -> str:
     return compare_source_orders(parse_source_revision(first), parse_source_revision(second))
 
 
+def _grounding_summary(extraction) -> dict | None:
+    """Return the grounding summary of a stored extraction, if it has one.
+
+    Records stored before grounding existed carry no summary.  Their evidence
+    is legacy: provenance was never verified.  Such records are reported
+    honestly as legacy rather than being presented as verified.
+    """
+    summary = getattr(extraction, "grounding", None)
+    if summary is not None:
+        return {
+            "mode": summary.mode,
+            "total_items": summary.total_items,
+            "exact_matches": summary.exact_matches,
+            "normalized_matches": summary.normalized_matches,
+            "fuzzy_matches": summary.fuzzy_matches,
+            "rejected_items": summary.rejected_items,
+            "flagged_items": summary.flagged_items,
+            "legacy_items": summary.legacy_items,
+        }
+    # Legacy record: no grounding summary was ever recorded.
+    legacy_items = 0
+    for attribute in ("issues", "tasks", "decisions", "risks"):
+        for item in getattr(extraction, attribute, []) or []:
+            evidence = getattr(item, "evidence", None)
+            if evidence is not None and not evidence.grounded:
+                legacy_items += 1
+    if legacy_items == 0:
+        return None
+    return {
+        "mode": "legacy",
+        "total_items": legacy_items,
+        "exact_matches": 0,
+        "normalized_matches": 0,
+        "fuzzy_matches": 0,
+        "rejected_items": 0,
+        "flagged_items": 0,
+        "legacy_items": legacy_items,
+    }
+
+
 def get_consistency_status(
     meeting_id: str,
     meeting_repository=None,
@@ -149,13 +189,16 @@ def get_consistency_status(
             source_revision = 1
 
     extraction_revision: int | None = None
+    grounding_summary = None
     if extraction_repository is not None:
         try:
             extraction = extraction_repository.get_by_meeting_id(meeting_id)
             if extraction is not None:
                 extraction_revision = int(getattr(extraction, "source_revision", 1) or 1)
-        except (TypeError, ValueError, AttributeError):
+                grounding_summary = _grounding_summary(extraction)
+        except (ValueError, TypeError, AttributeError):
             extraction_revision = None
+            grounding_summary = None
 
     # Current derived processing revision = highest source revision among
     # SUCCEEDED jobs for this meeting.  History is preserved; we never delete
@@ -308,4 +351,5 @@ def get_consistency_status(
         "status": status_label,
         "stale_mentions": stale_mentions,
         "stale_dependencies": stale_dependencies,
+        "grounding": grounding_summary,
     }

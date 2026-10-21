@@ -15,12 +15,22 @@ Raised exceptions (caught and translated to HTTP errors by the API layer):
 import logging
 from typing import Optional
 
+from app.core.config import settings
 from app.extraction.base import (
     AbstractExtractionProvider,
-    ExtractionError,
-    ExtractionProviderNotConfiguredError,
 )
-from app.models.extraction import ExtractionResult
+from app.extraction.grounding import (
+    detect_speaker,
+    locate_excerpt,
+)
+from app.models.extraction import (
+    MATCH_TYPE_EXACT,
+    MATCH_TYPE_FUZZY,
+    MATCH_TYPE_NORMALIZED,
+    MATCH_TYPE_UNVERIFIED,
+    ExtractionResult,
+    GroundingSummary,
+)
 from app.repositories.extraction_repository import AbstractExtractionRepository
 from app.repositories.meeting_repository import AbstractMeetingRepository
 
@@ -33,6 +43,99 @@ logger = logging.getLogger(__name__)
 
 class MeetingNotFoundError(Exception):
     """Raised when the requested meeting does not exist in the repository."""
+
+
+# ---------------------------------------------------------------------------
+# Grounding policy
+# ---------------------------------------------------------------------------
+
+def _ground_evidence(evidence, transcript: str, threshold: float):
+    """Locate one evidence excerpt in the transcript.
+
+    Returns
+    -------
+    (evidence, match)
+        The evidence with provenance filled in, and the located match (or
+        ``None`` when the excerpt could not be located).
+    """
+    match = locate_excerpt(transcript, evidence.source_text, threshold=threshold)
+    if match is None:
+        return evidence, None
+    speaker = detect_speaker(transcript, match.start)
+    return (
+        evidence.model_copy(
+            update={
+                "transcript_start": match.start,
+                "transcript_end": match.end,
+                "match_type": match.match_type,
+                "match_score": match.score,
+                "speaker": speaker,
+                "grounded": True,
+            }
+        ),
+        match,
+    )
+
+
+def _apply_grounding(
+    items: list,
+    transcript: str,
+    threshold: float,
+    mode: str,
+) -> tuple[list, dict[str, int]]:
+    """Ground every item of one extracted category.
+
+    This is the single place where the grounding policy is applied.  It runs
+    for every provider, so a fake provider and the OpenAI provider are held
+    to exactly the same standard.
+
+    In ``strict`` mode an excerpt that cannot be located is rejected: it is
+    never persisted as accepted evidence.  In ``flag`` mode it is retained
+    for review with ``grounded=False`` and an ``unverified`` match type.
+
+    Counts returned cover only categories and reasons — never excerpt text.
+    """
+    counts = {
+        "exact": 0,
+        "normalized": 0,
+        "fuzzy": 0,
+        "rejected": 0,
+        "flagged": 0,
+    }
+    kept = []
+    for item in items:
+        grounded_evidence, match = _ground_evidence(
+            item.evidence, transcript, threshold
+        )
+        if match is not None:
+            if match.match_type == MATCH_TYPE_EXACT:
+                counts["exact"] += 1
+            elif match.match_type == MATCH_TYPE_NORMALIZED:
+                counts["normalized"] += 1
+            elif match.match_type == MATCH_TYPE_FUZZY:
+                counts["fuzzy"] += 1
+            kept.append(item.model_copy(update={"evidence": grounded_evidence}))
+            continue
+        if mode == "flag":
+            flagged = item.model_copy(
+                update={
+                    "evidence": item.evidence.model_copy(
+                        update={
+                            "transcript_start": None,
+                            "transcript_end": None,
+                            "match_type": MATCH_TYPE_UNVERIFIED,
+                            "match_score": None,
+                            "speaker": None,
+                            "grounded": False,
+                        }
+                    )
+                }
+            )
+            counts["flagged"] += 1
+            kept.append(flagged)
+            continue
+        counts["rejected"] += 1
+    return kept, counts
 
 
 # ---------------------------------------------------------------------------
@@ -60,6 +163,86 @@ class ExtractionService:
     def _assert_owned(self) -> None:
         if self._ownership_checker is not None:
             self._ownership_checker()
+
+    def _apply_grounding_policy(
+        self, result: ExtractionResult, transcript: str
+    ) -> ExtractionResult:
+        """Verify every extracted excerpt against the original transcript.
+
+        This method is the authoritative grounding choke point: it is applied
+        to the output of whichever provider is configured, so no provider can
+        bypass the policy.  It never trusts a provider's word that an excerpt
+        came from the transcript — the excerpt is located independently.
+
+        The returned result carries a grounding summary describing what was
+        verified, what was rejected and what was flagged.  Only counts and
+        match types are recorded; transcript and excerpt text are never
+        logged.
+        """
+        mode = settings.evidence_grounding_mode
+        threshold = settings.evidence_fuzzy_threshold
+
+        total = (
+            len(result.issues)
+            + len(result.tasks)
+            + len(result.decisions)
+            + len(result.risks)
+        )
+        counts = {
+            "exact": 0,
+            "normalized": 0,
+            "fuzzy": 0,
+            "rejected": 0,
+            "flagged": 0,
+        }
+        issues, issue_counts = _apply_grounding(
+            list(result.issues), transcript, threshold, mode
+        )
+        tasks, task_counts = _apply_grounding(
+            list(result.tasks), transcript, threshold, mode
+        )
+        decisions, decision_counts = _apply_grounding(
+            list(result.decisions), transcript, threshold, mode
+        )
+        risks, risk_counts = _apply_grounding(
+            list(result.risks), transcript, threshold, mode
+        )
+        for category in (issue_counts, task_counts, decision_counts, risk_counts):
+            for key, value in category.items():
+                counts[key] += value
+
+        summary = GroundingSummary(
+            mode=mode,
+            total_items=total,
+            exact_matches=counts["exact"],
+            normalized_matches=counts["normalized"],
+            fuzzy_matches=counts["fuzzy"],
+            rejected_items=counts["rejected"],
+            flagged_items=counts["flagged"],
+            legacy_items=0,
+        )
+        # Counts only — never transcript or excerpt content.
+        logger.info(
+            "ExtractionService: grounding applied meeting=%s mode=%s total=%d "
+            "exact=%d normalized=%d fuzzy=%d rejected=%d flagged=%d",
+            result.meeting_id,
+            mode,
+            summary.total_items,
+            summary.exact_matches,
+            summary.normalized_matches,
+            summary.fuzzy_matches,
+            summary.rejected_items,
+            summary.flagged_items,
+        )
+        return result.model_copy(
+            update={
+                "issues": issues,
+                "tasks": tasks,
+                "decisions": decisions,
+                "risks": risks,
+                "grounding": summary,
+            }
+        )
 
     def extract_meeting(self, meeting_id: str) -> ExtractionResult:
         """Run information extraction on a stored meeting transcript.
@@ -97,6 +280,7 @@ class ExtractionService:
             meeting_id=meeting_id,
         )
         result = result.model_copy(update={"source_revision": meeting.source_revision})
+        result = self._apply_grounding_policy(result, meeting.transcript)
 
         # A stale worker that lost its lease must not overwrite extraction
         # derived from a newer source revision with older state.

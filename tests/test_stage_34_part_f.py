@@ -17,7 +17,6 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api import query as query_api
 from app.api.auth import get_auth_repository
 from app.core.config import settings
 from app.main import app

@@ -1,0 +1,17 @@
+{
+  "transcript_id": "dev-05",
+  "split": "dev",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "task",
+      "description": "Produce the empty state illustrations for the onboarding screens",
+      "owner": "the design lead",
+      "deadline": "by Friday",
+      "severity": null,
+      "evidence_excerpt": "Can the design lead pick up the empty state illustrations?",
+      "evidence_start": 79,
+      "evidence_end": 137
+    }
+  ]
+}

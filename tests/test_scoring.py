@@ -65,7 +65,6 @@ from app.models.entity import (
     EntityMention,
     EntityType,
     ResolutionStatus,
-    ScoredEntityCandidate,
 )
 from app.repositories.entity_repository import InMemoryEntityRepository, _normalize
 from app.repositories.mention_repository import InMemoryMentionRepository
@@ -964,7 +963,7 @@ def test_s27_api_scored_candidates_ordered_score_descending(
     entity_svc.create_entity(EntityType.PERSON, "Rahul Kumar")
     entity_svc.create_entity(EntityType.PERSON, "Rahul Sharma")
 
-    mention = entity_svc.register_mention(
+    entity_svc.register_mention(
         entity_type=EntityType.PERSON,
         text="Rahul Kumar",   # exact match with Rahul Kumar → score 1.0
         meeting_id="m1",
@@ -1053,7 +1052,7 @@ def test_s29_api_exact_match_returns_score_1_0(client_and_services) -> None:
 
     # Register an unresolved mention (partial, not exact for either)
     # Then score it to see which one matches best.
-    mention = entity_svc.register_mention(
+    entity_svc.register_mention(
         entity_type=EntityType.PERSON,
         text="Priya Singh",
         meeting_id="m1",
@@ -1075,14 +1074,13 @@ def test_s29_api_exact_match_returns_score_1_0(client_and_services) -> None:
     anika_entities = [e for e in anika_entity_list if "anika" in e.canonical_name]
     assert len(anika_entities) == 1
     # add alias
-    entity_repo = InMemoryEntityRepository()
     # Use a simpler scenario: create an entity, register exact mention via scoring
     # The mention won't be resolved by exact-match service but scoring should give 1.0
     entity_svc2_repo = InMemoryEntityRepository()
     mention_repo2 = InMemoryMentionRepository()
     entity_svc2 = EntityService(entity_repo=entity_svc2_repo, mention_repo=mention_repo2)
     entity_svc2.create_entity(EntityType.PERSON, "Exact Match Person")
-    mention_exact = entity_svc2.register_mention(
+    entity_svc2.register_mention(
         entity_type=EntityType.PERSON,
         text="Not Exact",  # unresolved
         meeting_id="m2",

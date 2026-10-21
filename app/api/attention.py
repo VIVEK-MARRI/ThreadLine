@@ -5,7 +5,7 @@ Handles HTTP concerns for the top-level GET /attention endpoint.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends
 
 from app.api.auth import Authorisation, require_permission
 from app.auth.models import Permission

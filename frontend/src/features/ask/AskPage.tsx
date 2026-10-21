@@ -6,7 +6,7 @@ import { queryApi } from "../../api/intelligence";
 import { useOrganisation } from "../../auth/OrganisationContext";
 import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { userFacingMessage } from "../../types/api";
-import type { EvidenceItem } from "../../types/query";
+import type { AbstentionReason, EvidenceItem } from "../../types/query";
 import { Alert } from "../../components/ui/Alert";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -66,6 +66,33 @@ function EvidenceTimestamp({ value }: { value: string | null }): React.JSX.Eleme
   );
 }
 
+/* Stage 38: honest, distinct copy per abstention reason. The backend
+ * message is authoritative, but each reason deserves an explanation a
+ * non-technical reader can act on. Older responses carry no reason and
+ * fall back to the server's own message.
+ */
+const ABSTENTION_COPY: Record<
+  AbstentionReason,
+  { title: string; body: string }
+> = {
+  no_evidence: {
+    title: "No supporting evidence found",
+    body: "ThreadLine found no usable supporting evidence for this question, so it did not generate an answer.",
+  },
+  unclear_intent: {
+    title: "Question could not be resolved",
+    body: "ThreadLine could not identify what this question is about, so it did not search the organisation's memory for an answer.",
+  },
+  uncited_answer: {
+    title: "Answer withheld",
+    body: "ThreadLine found related evidence, but the generated answer did not cite it, so the answer is not shown. The retrieved evidence is listed below.",
+  },
+  provider_marked_insufficient: {
+    title: "Not enough evidence to answer",
+    body: "The answer provider judged the retrieved evidence insufficient to answer this question.",
+  },
+};
+
 function AskWorkspace(): React.JSX.Element {
   const [question, setQuestion] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -81,6 +108,19 @@ function AskWorkspace(): React.JSX.Element {
     const cited = new Set(ask.data.cited_evidence_ids);
     return ask.data.evidence.filter((item) => cited.has(item.evidence_id));
   }, [ask.data]);
+
+  const abstentionReason = ask.data?.abstention_reason ?? null;
+  const abstentionCopy = abstentionReason
+    ? ABSTENTION_COPY[abstentionReason]
+    : null;
+
+  /* When an answer is withheld, the evidence that was retrieved is still
+   * shown: the generated prose was rejected, not the source material. */
+  const retrievedEvidence = useMemo(() => {
+    if (!ask.data) return [];
+    if (abstentionReason !== "uncited_answer") return [];
+    return ask.data.evidence;
+  }, [ask.data, abstentionReason]);
 
   function submitQuestion(text: string): void {
     const trimmed = text.trim();
@@ -151,8 +191,8 @@ function AskWorkspace(): React.JSX.Element {
           ) : null}
           {ask.data.insufficient_evidence ? (
             <EmptyState
-              title="No grounded answer"
-              body={ask.data.answer}
+              title={abstentionCopy ? abstentionCopy.title : "No grounded answer"}
+              body={abstentionCopy ? abstentionCopy.body : ask.data.answer}
               icon={<Search aria-hidden="true" />}
             />
           ) : (
@@ -167,6 +207,35 @@ function AskWorkspace(): React.JSX.Element {
               </Card>
             </Section>
           )}
+          {retrievedEvidence.length > 0 ? (
+            <Section
+              title="Retrieved evidence"
+              description={`${retrievedEvidence.length} item${retrievedEvidence.length === 1 ? "" : "s"} found for this question`}
+            >
+              <ul className="tl-evidence-list">
+                {retrievedEvidence.map((item) => (
+                  <li key={item.evidence_id}>
+                    <Card>
+                      <div className="tl-evidence-head">
+                        <Badge tone="teal">{item.evidence_type}</Badge>
+                        <span className="tl-body-secondary">
+                          <EvidenceTimestamp value={item.timestamp} />
+                        </span>
+                      </div>
+                      <p className="tl-evidence-summary">{item.summary}</p>
+                      {item.source_text ? (
+                        <blockquote className="tl-evidence-quote">{item.source_text}</blockquote>
+                      ) : null}
+                      {item.source_reference ? (
+                        <p className="tl-body-secondary">Source reference: {item.source_reference}</p>
+                      ) : null}
+                      <EvidenceLinks item={item} />
+                    </Card>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          ) : null}
           {!ask.data.insufficient_evidence && citedEvidence.length > 0 ? (
             <Section
               title="Cited evidence"

@@ -37,7 +37,6 @@ from fastapi.testclient import TestClient
 
 from app.entity_resolution.lexical_candidate_generator import (
     CANDIDATE_REASON,
-    MIN_TOKEN_LENGTH,
     LexicalCandidateGenerator,
     _tokenize,
 )
@@ -49,7 +48,7 @@ from app.models.entity import (
 )
 from app.repositories.entity_repository import InMemoryEntityRepository, _normalize
 from app.repositories.mention_repository import InMemoryMentionRepository
-from app.services.candidate_service import CandidateService, MentionNotFoundError
+from app.services.candidate_service import CandidateService
 from app.services.entity_service import EntityService
 
 

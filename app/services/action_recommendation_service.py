@@ -40,7 +40,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from app.models.actions import ActionPriority, ActionType, EntityAction
-from app.models.attention import AttentionLevel, AttentionReason, INSIGHT_TYPE_TO_REASON
+from app.models.attention import AttentionReason, INSIGHT_TYPE_TO_REASON
 from app.repositories.entity_repository import AbstractEntityRepository
 from app.repositories.meeting_repository import AbstractMeetingRepository
 from app.repositories.mention_repository import AbstractMentionRepository

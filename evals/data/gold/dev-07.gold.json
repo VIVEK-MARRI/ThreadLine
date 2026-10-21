@@ -1,0 +1,27 @@
+{
+  "transcript_id": "dev-07",
+  "split": "dev",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "decision",
+      "description": "Ship the reporting revamp only if the finance numbers are verified",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "Agreed, conditional on the finance numbers being verified.",
+      "evidence_start": 225,
+      "evidence_end": 283
+    },
+    {
+      "fact_type": "risk",
+      "description": "Reporting revamp competes with the billing migration for engineers",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "There is also a risk that the reporting revamp competes with the billing migration for the same engineers.",
+      "evidence_start": 289,
+      "evidence_end": 395
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+Halima: The deployment pipeline for the mobile app needs an owner.
+Halima: The mobile app pipeline has no named owner since the platform change.
+Dara: I will take the mobile app pipeline ownership from the next sprint.
+Dara: There is a risk that the pipeline stays unowned until then.

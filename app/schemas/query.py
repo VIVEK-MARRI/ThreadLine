@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from app.models.natural_language import (
     DEFAULT_MAX_EVIDENCE_ITEMS,
     MAX_EVIDENCE_ITEMS,
-    EvidenceItem,
+    AbstentionReason,
     EvidenceType,
     QueryIntent,
 )
@@ -75,6 +75,15 @@ class NaturalLanguageQueryResponse(BaseModel):
     insufficient_evidence: bool
     warnings: list[str]
     generated_at: Optional[datetime] = None
+    abstention_reason: Optional[AbstentionReason] = Field(
+        default=None,
+        description=(
+            "Machine-readable reason the answer was withheld: 'no_evidence', "
+            "'unclear_intent', 'uncited_answer' or "
+            "'provider_marked_insufficient'. Null when an answer was "
+            "presented, or when the abstention does not fit this vocabulary."
+        ),
+    )
 
 
 class NaturalLanguageEvidenceResponse(BaseModel):

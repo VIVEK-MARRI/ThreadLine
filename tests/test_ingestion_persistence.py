@@ -3,7 +3,6 @@ from datetime import datetime, timezone
 import pytest
 
 from app.extraction.base import ExtractionError
-from app.models.meeting import Meeting
 from app.persistence.sqlite_store import SQLiteSourceStore
 from app.repositories.sqlite_source_repositories import SQLiteExtractionRepository, SQLiteMeetingRepository
 from app.schemas.meeting import MeetingIngestRequest

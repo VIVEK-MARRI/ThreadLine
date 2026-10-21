@@ -71,7 +71,6 @@ SCORING_METHOD : str
 """
 
 import logging
-from typing import Optional
 
 from app.entity_resolution.lexical_utils import tokenize
 from app.entity_resolution.scoring_base import AbstractCandidateScorer

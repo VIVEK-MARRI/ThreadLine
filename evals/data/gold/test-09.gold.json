@@ -1,0 +1,17 @@
+{
+  "transcript_id": "test-09",
+  "split": "test",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "issue",
+      "description": "Data retention job deletes archived events too early",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "The data retention job is deleting the archived events too early.",
+      "evidence_start": 6,
+      "evidence_end": 71
+    }
+  ]
+}

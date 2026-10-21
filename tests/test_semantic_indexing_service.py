@@ -4,9 +4,7 @@ Tests for incremental indexing, embedding reuse, change detection,
 batch operations, rebuild, and consistency checks.
 """
 
-import pytest
 from datetime import datetime, timezone
-from unittest.mock import Mock, call
 
 from app.models.natural_language import EvidenceItem, EvidenceType, _make_evidence_id
 from app.models.semantic_index import SemanticIndexRecord

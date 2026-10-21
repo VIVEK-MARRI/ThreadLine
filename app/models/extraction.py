@@ -17,9 +17,30 @@ Design notes
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.auth.constants import DEFAULT_ORGANISATION_ID
+
+
+# ---------------------------------------------------------------------------
+# Evidence provenance vocabulary
+# ---------------------------------------------------------------------------
+
+#: The excerpt occurs verbatim in the transcript.
+MATCH_TYPE_EXACT = "exact"
+#: The excerpt occurs after conservative formatting normalisation.
+MATCH_TYPE_NORMALIZED = "normalized"
+#: The excerpt was located in a candidate window by similarity.
+MATCH_TYPE_FUZZY = "fuzzy"
+#: The excerpt is newly extracted but could not be located in the transcript.
+MATCH_TYPE_UNVERIFIED = "unverified"
+#: The record predates grounding: its provenance was never verified.
+MATCH_TYPE_LEGACY = "legacy"
+
+#: Match types that represent a verified location in the source transcript.
+GROUNDED_MATCH_TYPES = frozenset(
+    {MATCH_TYPE_EXACT, MATCH_TYPE_NORMALIZED, MATCH_TYPE_FUZZY}
+)
 
 
 # ---------------------------------------------------------------------------
@@ -29,9 +50,20 @@ from app.auth.constants import DEFAULT_ORGANISATION_ID
 class Evidence(BaseModel):
     """A piece of transcript text that supports an extracted fact.
 
-    Designed to grow: future versions will add meeting_id, speaker,
-    timestamp, and transcript character offsets once those are available
-    from the ingestion pipeline.
+    Alongside the excerpt itself, evidence carries *provenance*: where in the
+    original transcript the excerpt was found, how it was found, and whether
+    it was verified at all.
+
+    Provenance rules
+    ---------------
+    - ``transcript_start``/``transcript_end`` are character offsets into the
+      original transcript, ``transcript_start`` inclusive and
+      ``transcript_end`` exclusive.  They are ``None`` when the excerpt was
+      never located.
+    - ``match_type`` is one of ``exact``, ``normalized``, ``fuzzy``,
+      ``unverified`` or ``legacy``.
+    - ``grounded`` is ``True`` only for a verified location.  A record that
+      predates grounding is never presented as verified.
     """
 
     source_text: str = Field(
@@ -42,12 +74,127 @@ class Evidence(BaseModel):
         ),
     )
 
-    # Extensibility placeholders (not yet populated):
-    # meeting_id: Optional[str] = None
-    # speaker: Optional[str] = None
-    # timestamp: Optional[datetime] = None
-    # transcript_start: Optional[int] = None  # character offset
-    # transcript_end: Optional[int] = None
+    transcript_start: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Inclusive character offset of the excerpt in the original "
+            "transcript, or null when the excerpt was never located."
+        ),
+    )
+
+    transcript_end: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Exclusive character offset of the excerpt in the original "
+            "transcript, or null when the excerpt was never located."
+        ),
+    )
+
+    match_type: Optional[str] = Field(
+        default=None,
+        description=(
+            "How the excerpt was located: 'exact', 'normalized', 'fuzzy', "
+            "'unverified' (newly extracted but not found), or 'legacy' "
+            "(provenance never verified)."
+        ),
+    )
+
+    match_score: Optional[float] = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Confidence of the located match, or null when unverified.",
+    )
+
+    speaker: Optional[str] = Field(
+        default=None,
+        description=(
+            "Speaker label detected on the transcript line containing the "
+            "excerpt, or null when no speaker label was present."
+        ),
+    )
+
+    grounded: bool = Field(
+        default=False,
+        description=(
+            "True only when the excerpt was located and verified against the "
+            "original transcript.  Legacy records are never grounded."
+        ),
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _mark_unverified_records_as_legacy(cls, data):
+        """Mark evidence that carries no provenance as legacy.
+
+        A record that predates grounding has no offsets, no match type and
+        no grounded flag.  Such a record is labelled ``legacy`` so it is
+        never mistaken for verified evidence.  Records that already carry
+        provenance are left untouched.
+        """
+        if not isinstance(data, dict):
+            return data
+        provenance_keys = {
+            "transcript_start",
+            "transcript_end",
+            "match_type",
+            "match_score",
+            "speaker",
+            "grounded",
+        }
+        if provenance_keys & set(data.keys()):
+            return data
+        updated = dict(data)
+        updated["match_type"] = MATCH_TYPE_LEGACY
+        updated["grounded"] = False
+        return updated
+
+    def is_grounded(self) -> bool:
+        """True when this evidence was verified against the source transcript."""
+        return bool(self.grounded) and self.match_type in GROUNDED_MATCH_TYPES
+
+
+class GroundingSummary(BaseModel):
+    """Per-meeting counts describing how extraction evidence was verified.
+
+    The summary is additive information about the extraction run: it never
+    replaces the extracted items themselves and never contains transcript or
+    excerpt text.
+    """
+
+    mode: str = Field(
+        default="strict",
+        description="Grounding policy applied to this extraction ('strict' or 'flag').",
+    )
+    total_items: int = Field(
+        default=0, ge=0, description="Items returned by the extraction provider."
+    )
+    exact_matches: int = Field(
+        default=0, ge=0, description="Items located verbatim in the transcript."
+    )
+    normalized_matches: int = Field(
+        default=0, ge=0, description="Items located after formatting normalisation."
+    )
+    fuzzy_matches: int = Field(
+        default=0, ge=0, description="Items located by similarity within the threshold."
+    )
+    rejected_items: int = Field(
+        default=0,
+        ge=0,
+        description="Items dropped because no transcript location was found.",
+    )
+    flagged_items: int = Field(
+        default=0,
+        ge=0,
+        description="Items retained for review with grounded=false.",
+    )
+    legacy_items: int = Field(
+        default=0,
+        ge=0,
+        description="Pre-existing items whose provenance was never verified.",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -167,4 +314,12 @@ class ExtractionResult(BaseModel):
     risks: list[Risk] = Field(
         default_factory=list,
         description="Risks or concerns explicitly raised.",
+    )
+    grounding: Optional[GroundingSummary] = Field(
+        default=None,
+        description=(
+            "Counts describing how this extraction's evidence was verified "
+            "against the transcript.  Absent for records that predate "
+            "grounding."
+        ),
     )

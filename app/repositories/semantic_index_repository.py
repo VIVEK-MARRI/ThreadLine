@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 def _similarity(vec_a: list[float], vec_b: list[float]) -> float:
     if not vec_a or not vec_b or len(vec_a) != len(vec_b):
         return 0.0
-    return max(0.0, min(1.0, sum(a * b for a, b in zip(vec_a, vec_b))))
+    return max(0.0, min(1.0, sum(a * b for a, b in zip(vec_a, vec_b, strict=True))))
 
 
 # ---------------------------------------------------------------------------

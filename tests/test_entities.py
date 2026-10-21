@@ -23,7 +23,6 @@ Service-layer unit tests (no HTTP):
  S4. Mention can be stored without resolving to any entity.
 """
 
-from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient

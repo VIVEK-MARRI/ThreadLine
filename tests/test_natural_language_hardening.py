@@ -8,7 +8,6 @@ These tests prove the core invariants:
 - Provider isolation and failure handling
 """
 
-import hashlib
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
@@ -19,7 +18,6 @@ from app.main import app
 from app.models.entity import CanonicalEntity, EntityType
 from app.models.natural_language import (
     EntityResolutionStatus,
-    EvidenceContext,
     EvidenceItem,
     EvidenceType,
     NaturalLanguageQuery,

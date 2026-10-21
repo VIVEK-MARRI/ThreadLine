@@ -1,0 +1,5 @@
+Jonas: We reviewed the audit logging policy in the governance session.
+Jonas: The current policy covers the production environment only.
+Jonas: We decided to keep the audit logging policy unchanged this quarter.
+Ruth: That leaves a gap for the staging environment, but it is a known gap.
+Ruth: There is a low risk that the auditors ask about staging in the meantime.

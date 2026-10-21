@@ -27,7 +27,7 @@ from app.models.natural_language import (
     QueryIntent,
     _make_evidence_id,
 )
-from app.models.portfolio import PORTFOLIO_RISK_LEVEL_ORDER, PortfolioRiskLevel
+from app.models.portfolio import PortfolioRiskLevel
 from app.repositories.entity_repository import AbstractEntityRepository
 from app.repositories.meeting_repository import AbstractMeetingRepository
 from app.services.action_recommendation_service import ActionRecommendationService

@@ -28,7 +28,6 @@ Tests must NOT depend on this provider.
 Application import must NOT require an API key.
 """
 
-import json
 import logging
 from typing import Optional
 
@@ -38,7 +37,6 @@ from app.providers.base import (
     AbstractNaturalLanguageAnswerProvider,
     NLProviderError,
     NLProviderNotConfiguredError,
-    NLProviderResponseError,
 )
 
 logger = logging.getLogger(__name__)

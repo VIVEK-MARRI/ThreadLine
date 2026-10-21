@@ -26,13 +26,10 @@ from app.repositories.background_job_repository import (
     SQLiteBackgroundJobRepository,
     StaleJobOwnershipError,
 )
-from app.repositories.dependency_repository import InMemoryDependencyRepository
 from app.repositories.entity_repository import InMemoryEntityRepository
-from app.repositories.extraction_repository import InMemoryExtractionRepository
 from app.repositories.meeting_repository import InMemoryMeetingRepository
 from app.repositories.mention_repository import InMemoryMentionRepository
 from app.repositories.semantic_index_repository import (
-    InMemorySemanticIndexRepository,
     JsonFileSemanticIndexRepository,
 )
 from app.repositories.sqlite_source_repositories import (
@@ -559,8 +556,6 @@ def test_retry_each_stage_resumes_and_succeeds_without_duplicates(tmp_path, stag
     assert first.status == BackgroundJobStatus.RETRY_WAITING
     assert failures["count"] == 1
     # Previous checkpoint preserved (no false checkpoint for the failed stage).
-    order = [None, "EXTRACTED", "RESOLVED", "RELATIONSHIPS_PERSISTED", "DERIVED_INTELLIGENCE", "SEMANTIC_INDEXED"]
-    failed_index = order.index(stage.value if stage.value != "EXTRACTED" else "EXTRACTED")
     # For EXTRACTED failure the stage stays None; otherwise it is the previous stage.
     expected = {ProcessingStage.EXTRACTED: None, ProcessingStage.RESOLVED: "EXTRACTED",
                 ProcessingStage.RELATIONSHIPS_PERSISTED: "RESOLVED",
@@ -742,8 +737,6 @@ def test_scale_incremental_indexing_only_touches_affected_evidence(tmp_path):
     meetings, extractions = SQLiteMeetingRepository(store), SQLiteExtractionRepository(store)
     entities, mentions = SQLiteEntityRepository(store), SQLiteMentionRepository(store)
     dependencies = SQLiteDependencyRepository(store)
-    jobs = SQLiteBackgroundJobRepository(store)
-    scheduler = BackgroundJobScheduler(jobs)
     semantic_path = tmp_path / "semantic.json"
 
     class _CountingProvider(FakeEmbeddingProvider):
@@ -774,7 +767,6 @@ def test_scale_incremental_indexing_only_touches_affected_evidence(tmp_path):
                 evidence_id=eid, evidence_type=EvidenceType.OBSERVATION, entity_id=ent_id,
                 meeting_id=mid, summary=f"Seed evidence {eid}.", source_reference=mid,
             ), source_revision=1, meeting_id=mid)
-    seeded_calls = counting.calls
     seeded_count = semantic_repo.count()
     assert seeded_count >= 40
 
@@ -796,7 +788,6 @@ def test_scale_incremental_indexing_only_touches_affected_evidence(tmp_path):
     EntityService(entities, mentions).register_mention(EntityType.ISSUE, "Service-000", "scale-new", "Service-000 depends on Service-001.", source_revision=1)
     for mention in mentions.list_by_meeting_id("scale-new"):
         resolution.resolve(mention.mention_id)
-    entity_ids_new = sorted({m.entity_id for m in mentions.list_by_meeting_id("scale-new") if m.entity_id})
     before = counting.calls
     orchestrator.index_semantic_evidence("scale-new")
     new_calls = counting.calls - before
@@ -805,9 +796,6 @@ def test_scale_incremental_indexing_only_touches_affected_evidence(tmp_path):
     assert new_calls <= 5
     assert new_calls >= 1
     assert semantic_repo.count() == seeded_count + new_calls
-    # Corpus-wide search still sees existing evidence (incremental ≠ invisible).
-    from app.services.semantic_evidence_retrieval_service import SemanticEvidenceRetrievalService
-    searcher = SemanticEvidenceRetrievalService(counting, repository=semantic_repo)
     corpus = evidence.build_semantic_corpus(NOW)
     # Full rebuild remains a separate explicit operation.
     assert semantic.rebuild_index(corpus) >= 0 if corpus else True

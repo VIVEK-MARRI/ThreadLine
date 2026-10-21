@@ -5,18 +5,19 @@ currency/retention, observation, query, incremental, org-level, config,
 observability, scale, and integrity against REAL SQLite + persistent index.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import hashlib
 import threading
 
 import pytest
+from pydantic import ValidationError
 
 from app.entity_resolution.lexical_candidate_generator import LexicalCandidateGenerator
 from app.entity_resolution.lexical_candidate_scorer import LexicalCandidateScorer
 from app.entity_resolution.resolution_policy import ThresholdResolutionPolicy
 from app.extraction.fake_provider import FakeExtractionProvider
 from app.models.background_job import BackgroundJobStatus, BackgroundJobType
-from app.models.entity import EntityType, ResolutionStatus
+from app.models.entity import EntityType
 from app.models.extraction import ExtractionResult
 from app.models.meeting import Meeting
 from app.models.natural_language import EvidenceItem, EvidenceType
@@ -211,7 +212,7 @@ def test_audit_concurrent_refreshes_serialize_to_n_plus_1_n_plus_2(tmp_path):
 def test_audit_manual_refresh_does_not_mutate_source_truth(tmp_path):
     s = _stack(tmp_path, "manual.db")
     svc = MeetingService(s["meetings"])
-    m = svc.ingest_meeting(MeetingIngestRequest(
+    svc.ingest_meeting(MeetingIngestRequest(
         meeting_id="m-man", title="T", transcript="hello", meeting_date=NOW))
     before = s["meetings"].get_by_id("m-man")
     ext = ExtractionService(s["meetings"], s["extractions"],
@@ -262,8 +263,7 @@ def test_audit_consistency_statuses(tmp_path):
     jid = f"MEETING_PROCESSING:m-cs:{processing_revision_for(1)}"
     s2["sched"].enqueue(BackgroundJobType.MEETING_PROCESSING, "m-cs",
                         processing_revision=processing_revision_for(1))
-    t = datetime.now(timezone.utc)
-    claimed = s2["jobs"].claim(jid, "w", 60)
+    s2["jobs"].claim(jid, "w", 60)
     s2["jobs"].transition(jid, BackgroundJobStatus.FAILED, owner_id="w",
                           last_error="x", error_type="PERMANENT")
     st2 = _status("m-cs", s2)
@@ -275,8 +275,7 @@ def test_audit_consistency_statuses(tmp_path):
         meeting_id="m-cs", title="T", transcript="v1", meeting_date=NOW))
     s3["sched"].enqueue(BackgroundJobType.MEETING_PROCESSING, "m-cs",
                         processing_revision=processing_revision_for(1))
-    t = datetime.now(timezone.utc)
-    c = s3["jobs"].claim(f"MEETING_PROCESSING:m-cs:1", "w", 60)
+    c = s3["jobs"].claim("MEETING_PROCESSING:m-cs:1", "w", 60)
     s3["jobs"].checkpoint(c.job_id, "COMPLETED", "w")
     s3["jobs"].transition(c.job_id, BackgroundJobStatus.SUCCEEDED, owner_id="w")
     # Advance source without processing new revision.
@@ -507,7 +506,7 @@ def test_audit_config_safety():
                          ("background_max_attempts", 0),
                          ("background_lease_seconds", 0),
                          ("background_poll_interval_seconds", 0)]:
-        with _pt.raises(Exception):
+        with _pt.raises(ValidationError):
             Settings(**{field: value})
     valid = Settings(source_repository_backend="database",
                      semantic_index_backend="persistent",

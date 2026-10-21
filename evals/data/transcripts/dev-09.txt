@@ -1,0 +1,8 @@
+Nadia: The customer data migration is still not finished.
+Nadia: I thought Felix owned the migration work.
+Sol: Felix owned the mapping script, but the loading step was always mine.
+Felix: That is right, the loading step was never mine.
+Nadia: Then Nadia owns the migration and Felix owns the mapping script.
+Sol: Agreed. Nadia will finish the migration and Felix will review the mapping script by Tuesday.
+Nadia: One problem: the migration runbook still says the cutover date is the ninth, but the release train moved to the sixteenth.
+Sol: We should update the runbook to the sixteenth.

@@ -9,9 +9,8 @@ Categories:
 6. Read-only verification (2 tests)
 """
 
-import pytest
 from datetime import datetime, timezone
-from unittest.mock import Mock, MagicMock
+from unittest.mock import Mock
 
 from app.models.natural_language import (
     EvidenceItem,

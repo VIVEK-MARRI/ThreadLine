@@ -37,7 +37,6 @@ Usage in tests
 """
 
 import hashlib
-from typing import Optional
 
 from app.providers.embedding_base import AbstractEmbeddingProvider
 

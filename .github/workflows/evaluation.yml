@@ -1,0 +1,98 @@
+# Live evaluation — manually triggered only.
+#
+# This workflow runs the evaluation harness against the REAL provider. It is
+# never triggered by a push or a pull request: an evaluation run costs model
+# calls, so it is dispatched deliberately, by a maintainer, for an explicitly
+# chosen split.
+#
+# The API key comes from a repository secret and is never echoed, written to
+# a report, or printed.
+
+name: Evaluation (live)
+
+on:
+  workflow_dispatch:
+    inputs:
+      split:
+        description: "Dataset split to evaluate"
+        required: true
+        default: "test"
+        type: choice
+        options:
+          - dev
+          - test
+      evaluation:
+        description: "Which evaluation to run"
+        required: true
+        default: "extraction"
+        type: choice
+        options:
+          - extraction
+          - qa
+          - both
+
+concurrency:
+  group: live-evaluation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  live-evaluation:
+    name: Live evaluation (${{ inputs.evaluation }}, ${{ inputs.split }})
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Evaluate (real provider)
+        env:
+          # The key is passed through the environment only. It is never
+          # printed, and it never reaches a report.
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          EXTRACTION_PROVIDER: openai
+          NL_PROVIDER: openai
+          # The live provider tests follow the repository's existing opt-in.
+          RUN_LIVE_OPENAI_TESTS: "true"
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.evaluation }}" = "extraction" ] || [ "${{ inputs.evaluation }}" = "both" ]; then
+            python -m evals.run_extraction --provider openai --split "${{ inputs.split }}"
+          fi
+          if [ "${{ inputs.evaluation }}" = "qa" ] || [ "${{ inputs.evaluation }}" = "both" ]; then
+            python -m evals.run_qa --provider openai --split "${{ inputs.split }}"
+          fi
+
+      - name: Upload evaluation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-evaluation-reports-${{ inputs.split }}
+          path: evals/reports
+          retention-days: 30
+
+      - name: Summarise the run
+        if: always()
+        run: |
+          set -euo pipefail
+          latest="$(ls -t evals/reports/*-${{ inputs.split }}-openai-*.json 2>/dev/null | head -n 1 || true)"
+          if [ -z "$latest" ]; then
+            echo "No live evaluation report was produced."
+            exit 0
+          fi
+          python - "$latest" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              report = json.load(handle)
+          print("run_kind           :", report["run_kind"])
+          print("provider / model   :", report["provider"], "/", report["model"])
+          print("split              :", report["split"])
+          print("samples / evaluated:", report["sample_count"], "/", report["evaluated_count"])
+          print("failed samples     :", len(report["failed"]))
+          print("headline available :", report["headline_available"])
+          print("headline note      :", report["headline_note"])
+          print("report file        :", sys.argv[1])
+          PY

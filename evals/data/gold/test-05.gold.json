@@ -1,0 +1,27 @@
+{
+  "transcript_id": "test-05",
+  "split": "test",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "decision",
+      "description": "Keep the audit logging policy unchanged this quarter",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "We decided to keep the audit logging policy unchanged this quarter.",
+      "evidence_start": 144,
+      "evidence_end": 211
+    },
+    {
+      "fact_type": "risk",
+      "description": "Auditors may ask about audit logging in the staging environment",
+      "owner": null,
+      "deadline": null,
+      "severity": "low",
+      "evidence_excerpt": "There is a low risk that the auditors ask about staging in the meantime.",
+      "evidence_start": 294,
+      "evidence_end": 366
+    }
+  ]
+}

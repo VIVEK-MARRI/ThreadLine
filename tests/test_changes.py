@@ -79,7 +79,6 @@ from app.models.organisation_change import (
     CHANGE_TYPE_PRIORITY,
     CHANGE_TYPE_SEVERITY,
     REGRESSION_TRANSITIONS,
-    OrganisationChange,
     OrganisationChangeSeverity,
     OrganisationChangeType,
     make_change_id,
@@ -90,7 +89,6 @@ from app.repositories.mention_repository import InMemoryMentionRepository
 from app.repositories.dependency_repository import InMemoryDependencyRepository
 from app.services.organisation_change_intelligence_service import (
     OrganisationChangeIntelligenceService,
-    _sort_changes,
 )
 from app.temporal.state_interpreter import KeywordStateInterpreter
 from app.temporal.transition_policy import DefaultTransitionPolicy
@@ -699,14 +697,12 @@ def test_c26_ordering_critical_before_high_before_medium_before_info() -> None:
     service = _build_service([e1, e2], [mtg1, mtg2, mtg3], [mn1, mn2, mn3, mn4, mn5])
     changes = service.get_changes(current_time=_BASE_TIME)
 
-    severities = [c.severity for c in changes]
 
     # All changes with CRITICAL severity come before HIGH, which come before MEDIUM, etc.
     sev_indices = {s: [] for s in OrganisationChangeSeverity}
     for i, c in enumerate(changes):
         sev_indices[c.severity].append(i)
 
-    from app.models.organisation_change import CHANGE_SEVERITY_ORDER
     severities_present = [
         s for s in [
             OrganisationChangeSeverity.CRITICAL,
@@ -806,7 +802,6 @@ def test_c29_entity_id_asc_tiebreaker() -> None:
     info_changes = [c for c in changes if c.severity == OrganisationChangeSeverity.INFO]
     if len(info_changes) >= 2:
         # When all other sort keys equal, entity_id ASC should prevail
-        entity_ids = [c.entity_id for c in info_changes]
         # Just verify no reverse order (e1 before e2 is correct)
         e1_indices = [i for i, c in enumerate(info_changes) if c.entity_id == "e1"]
         e2_indices = [i for i, c in enumerate(info_changes) if c.entity_id == "e2"]
@@ -833,7 +828,7 @@ def test_c30_same_input_produces_identical_results() -> None:
     changes2 = service.get_changes(current_time=_BASE_TIME)
 
     assert len(changes1) == len(changes2)
-    for c1, c2 in zip(changes1, changes2):
+    for c1, c2 in zip(changes1, changes2, strict=True):
         assert c1.change_id == c2.change_id
         assert c1.change_type == c2.change_type
         assert c1.severity == c2.severity

@@ -1,0 +1,27 @@
+{
+  "transcript_id": "test-04",
+  "split": "test",
+  "review_status": "draft",
+  "items": [
+    {
+      "fact_type": "issue",
+      "description": "Onboarding checklist for new engineers is out of date",
+      "owner": null,
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "The onboarding checklist for new engineers is out of date.",
+      "evidence_start": 7,
+      "evidence_end": 65
+    },
+    {
+      "fact_type": "task",
+      "description": "Update the onboarding checklist to point at the new build server",
+      "owner": "Gabor",
+      "deadline": null,
+      "severity": null,
+      "evidence_excerpt": "I will update the onboarding checklist to point at the new build server.",
+      "evidence_start": 121,
+      "evidence_end": 193
+    }
+  ]
+}

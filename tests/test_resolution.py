@@ -84,7 +84,6 @@ from app.models.entity import (
 from app.repositories.entity_repository import InMemoryEntityRepository, _normalize
 from app.repositories.mention_repository import InMemoryMentionRepository
 from app.services.candidate_scoring_service import CandidateScoringService
-from app.services.entity_service import EntityService
 from app.services.resolution_service import (
     MentionNotFoundError,
     ResolutionService,

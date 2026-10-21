@@ -268,3 +268,101 @@ describe("ask workspace", () => {
     }, WAIT);
   });
 });
+/* Stage 38: honest, distinct copy per abstention reason, evidence kept
+ * visible when an answer is withheld, and graceful handling of older
+ * responses that carry no reason at all.
+ */
+
+const REASON_CASES = [
+  {
+    reason: "no_evidence",
+    heading: "No supporting evidence found",
+    copy: /no usable supporting evidence/i,
+  },
+  {
+    reason: "unclear_intent",
+    heading: "Question could not be resolved",
+    copy: /could not identify what this question is about/i,
+  },
+  {
+    reason: "uncited_answer",
+    heading: "Answer withheld",
+    copy: /did not cite it, so the answer is not shown/i,
+  },
+  {
+    reason: "provider_marked_insufficient",
+    heading: "Not enough evidence to answer",
+    copy: /judged the retrieved evidence insufficient/i,
+  },
+] as const;
+
+function reasonStub(reason: string | null, overrides: Record<string, unknown> = {}) {
+  return (_method: string, pathname: string) => {
+    if (pathname === "/api/v1/auth/me") {
+      return jsonResponse(200, mePayload("sam@example.com", [membership("org-a", "Alpha", "MEMBER")]));
+    }
+    if (pathname === "/api/v1/query") {
+      return jsonResponse(
+        200,
+        answerResponse({
+          answer: "ThreadLine found related evidence, but the generated answer did not cite any of it, so it is not shown.",
+          cited_evidence_ids: [],
+          insufficient_evidence: true,
+          warnings: [],
+          abstention_reason: reason,
+          ...overrides,
+        }),
+      );
+    }
+    return null;
+  };
+}
+
+describe("ask abstention reasons", () => {
+  for (const testCase of REASON_CASES) {
+    it(`renders distinct copy for ${testCase.reason}`, async () => {
+      sessionStorage.setItem("tl.session.token", "good-token");
+      renderAtRoute("/app/ask", reasonStub(testCase.reason));
+
+      await submitQuestion("What is blocking payment migration?");
+      await waitFor(() => {
+        expect(screen.getByText(testCase.heading)).toBeInTheDocument();
+      }, WAIT);
+      expect(screen.getByText(testCase.copy)).toBeInTheDocument();
+      // No answer is presented as a fact.
+      expect(screen.queryByRole("heading", { name: /^answer$/i })).not.toBeInTheDocument();
+    });
+  }
+
+  it("keeps the retrieved evidence visible when the answer is withheld", async () => {
+    sessionStorage.setItem("tl.session.token", "good-token");
+    renderAtRoute("/app/ask", reasonStub("uncited_answer"));
+
+    await submitQuestion("What is blocking payment migration?");
+    await waitFor(() => {
+      expect(screen.getByText("Answer withheld")).toBeInTheDocument();
+    }, WAIT);
+
+    // The source material stays visible even though the prose was rejected.
+    expect(screen.getByText("Retrieved evidence")).toBeInTheDocument();
+    expect(screen.getByText("Payment migration entered BLOCKED state.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Payment migration is blocked by the billing gateway.", { selector: "blockquote" }),
+    ).toBeInTheDocument();
+  });
+
+  it("falls back to the server message when no reason is present", async () => {
+    sessionStorage.setItem("tl.session.token", "good-token");
+    renderAtRoute("/app/ask", reasonStub(null));
+
+    await submitQuestion("What is blocking payment migration?");
+    await waitFor(() => {
+      expect(screen.getByText("No grounded answer")).toBeInTheDocument();
+    }, WAIT);
+    expect(
+      screen.getByText(
+        "ThreadLine found related evidence, but the generated answer did not cite any of it, so it is not shown.",
+      ),
+    ).toBeInTheDocument();
+  });
+});

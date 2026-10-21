@@ -221,7 +221,7 @@ def test_real_fastapi_worker_completion_acceptance(tmp_path):
         assert response["meeting_id"] == meeting_id
 
         # Wait for the REAL durable job to complete via the REAL worker.
-        diagnostics = _wait_for_succeeded(port, expected=1, timeout=20)
+        _wait_for_succeeded(port, expected=1, timeout=20)
 
         # Inspect SQLite (real durable source).
         db_path = tmp_path / "source.db"
@@ -315,7 +315,7 @@ def test_real_process_restart_recovery(tmp_path):
     # PROCESS 2: fresh application process, EXACT SAME database + semantic index.
     second_process, second_port = _start_app(tmp_path, worker_enabled=True)
     try:
-        diagnostics = _wait_for_succeeded(second_port, expected=1, timeout=20)
+        _wait_for_succeeded(second_port, expected=1, timeout=20)
         # Source data survives.
         status, meeting = _request(second_port, "GET", f"/api/v1/meetings/{meeting_id}")
         assert status == 200

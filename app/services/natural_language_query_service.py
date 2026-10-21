@@ -17,6 +17,7 @@ import logging
 from datetime import datetime, timezone
 
 from app.models.natural_language import (
+    AbstentionReason,
     EntityResolutionStatus,
     EvidenceItem,
     NaturalLanguageAnswer,
@@ -24,6 +25,7 @@ from app.models.natural_language import (
     QueryIntent,
 )
 from app.providers.base import AbstractNaturalLanguageAnswerProvider
+from app.services.answer_integrity import validate_answer_integrity
 from app.services.evidence_context_builder import EvidenceContextBuilder
 from app.services.evidence_retrieval_service import EvidenceRetrievalService
 from app.services.hybrid_evidence_retrieval_service import (
@@ -97,6 +99,9 @@ class NaturalLanguageQueryService:
                         "evidence that lexically overlaps the question."
                     )
             if not probed_items:
+                # The intent could not be identified and the fallback probe
+                # found nothing usable: this is an unclear intent, not a
+                # missing-evidence case.
                 return NaturalLanguageAnswer(
                     query_id=request.query_id,
                     question=request.question,
@@ -105,6 +110,7 @@ class NaturalLanguageQueryService:
                     answer="ThreadLine could not understand the intent of this question.",
                     insufficient_evidence=True,
                     warnings=warnings,
+                    abstention_reason=AbstentionReason.UNCLEAR_INTENT,
                     generated_at=datetime.now(timezone.utc),
                 )
 
@@ -134,6 +140,9 @@ class NaturalLanguageQueryService:
                 warnings.append(
                     f"Entity could not be resolved from question (extracted: {res.extracted_name})"
                 )
+                # The intent was understood; the *subject* was not.  That does
+                # not fit the closed abstention vocabulary, so no reason is
+                # claimed here rather than mislabelling it.
                 return NaturalLanguageAnswer(
                     query_id=request.query_id,
                     question=request.question,
@@ -192,7 +201,8 @@ class NaturalLanguageQueryService:
             warnings.append("Evidence was truncated due to length limits.")
             
         if not context.evidence_items:
-            # Fast path for no evidence
+            # Fast path for no evidence: retrieval and context bounding found
+            # nothing usable for this question.
             return NaturalLanguageAnswer(
                 query_id=request.query_id,
                 question=request.question,
@@ -201,6 +211,7 @@ class NaturalLanguageQueryService:
                 answer="ThreadLine does not have sufficient evidence to answer this question.",
                 insufficient_evidence=True,
                 warnings=warnings,
+                abstention_reason=AbstentionReason.NO_EVIDENCE,
                 generated_at=datetime.now(timezone.utc),
             )
 
@@ -213,26 +224,45 @@ class NaturalLanguageQueryService:
         if provider_answer.warnings:
             warnings.extend(provider_answer.warnings)
 
-        # 6. Citation Validation
-        validated_cites: list[str] = []
-        for cid in provider_answer.cited_evidence_ids:
-            if cid in context.evidence_ids_in_context:
-                if cid not in validated_cites:
-                    validated_cites.append(cid)
-            else:
-                logger.warning("Provider cited invalid evidence ID: %s", cid)
-                warnings.append(f"Provider cited invalid evidence ID: {cid}")
+        # 6. Citation Validation (Stage 38 shared boundary)
+        # Every generated answer is validated here — the regular
+        # intent-routed path and the lexical fallback path both reach this
+        # point, so one boundary enforces one policy.  Citations that were
+        # not supplied for this request are removed, and an answer that
+        # cites nothing valid is withheld.
+        integrity = validate_answer_integrity(
+            provider_answer, context.evidence_ids_in_context
+        )
+        if integrity.invalid_citation_count:
+            logger.warning(
+                "QueryService: removed %d invalid citation(s) intent=%s",
+                integrity.invalid_citation_count,
+                intent.value,
+            )
+        if integrity.abstention_reason is not None:
+            logger.info(
+                "QueryService: answer withheld intent=%s reason=%s",
+                intent.value,
+                integrity.abstention_reason.value,
+            )
+        else:
+            logger.info(
+                "QueryService: answer produced intent=%s valid_citations=%d",
+                intent.value,
+                len(integrity.cited_evidence_ids),
+            )
 
         return NaturalLanguageAnswer(
             query_id=request.query_id,
             question=request.question,
             intent=intent,
             entity_id=resolved_entity_id,
-            answer=provider_answer.answer_text,
+            answer=integrity.answer_text,
             evidence=context.evidence_items,
-            cited_evidence_ids=validated_cites,
-            insufficient_evidence=provider_answer.insufficient_evidence,
-            warnings=warnings,
+            cited_evidence_ids=integrity.cited_evidence_ids,
+            insufficient_evidence=integrity.insufficient_evidence,
+            warnings=warnings + integrity.warnings,
+            abstention_reason=integrity.abstention_reason,
             generated_at=datetime.now(timezone.utc),
         )
 

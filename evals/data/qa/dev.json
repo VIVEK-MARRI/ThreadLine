@@ -1,0 +1,46 @@
+{
+  "split": "dev",
+  "review_status": "draft",
+  "cases": [
+    {
+      "case_id": "dev-qa-01",
+      "kind": "answerable",
+      "question": "What is the status of the payment gateway migration?",
+      "transcript_id": "dev-01",
+      "organisation": "alpha",
+      "data_organisation": "alpha",
+      "entity_name": "payment gateway migration",
+      "expected_evidence_excerpt": "The payment gateway migration is still blocked on the sandbox credentials."
+    },
+    {
+      "case_id": "dev-qa-02",
+      "kind": "answerable",
+      "question": "What is the status of the checkout rollout?",
+      "transcript_id": "dev-01",
+      "organisation": "alpha",
+      "data_organisation": "alpha",
+      "entity_name": "checkout rollout",
+      "expected_evidence_excerpt": "We agreed to hold the checkout rollout until the gateway migration completes."
+    },
+    {
+      "case_id": "dev-qa-03",
+      "kind": "unanswerable",
+      "question": "What is the status of the Berlin office lease?",
+      "transcript_id": "dev-01",
+      "organisation": "alpha",
+      "data_organisation": "alpha",
+      "entity_name": "Berlin office lease",
+      "expected_evidence_excerpt": null
+    },
+    {
+      "case_id": "dev-qa-04",
+      "kind": "isolation",
+      "question": "What is the status of the customer data migration?",
+      "transcript_id": "dev-09",
+      "organisation": "alpha",
+      "data_organisation": "beta",
+      "entity_name": "customer data migration",
+      "expected_evidence_excerpt": "The customer data migration is still not finished."
+    }
+  ]
+}

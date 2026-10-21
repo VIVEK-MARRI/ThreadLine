@@ -30,7 +30,6 @@ API endpoint tests (full stack via TestClient):
 """
 
 from datetime import datetime, timezone, timedelta
-from typing import Optional
 
 import pytest
 from fastapi.testclient import TestClient
@@ -38,8 +37,6 @@ from fastapi.testclient import TestClient
 from app.models.attention import (
     AttentionLevel,
     AttentionReason,
-    EntityAttention,
-    REASON_SCORES,
 )
 from app.models.entity import (
     CanonicalEntity,
@@ -326,7 +323,6 @@ def test_A14_unknown_entity_raises():
 def api_client():
     from app.main import app
     from app.api.entities import (
-        get_attention_service,
         _entity_repository,
         _mention_repository,
     )

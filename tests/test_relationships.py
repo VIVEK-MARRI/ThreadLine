@@ -25,7 +25,7 @@ Regression:
   R13. All existing tests pass (verified separately).
 """
 
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from typing import Optional
 
 import pytest
