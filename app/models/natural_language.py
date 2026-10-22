@@ -178,6 +178,15 @@ class EvidenceType(str, Enum):
     MEETING = "MEETING"
     """A Meeting record (meeting_id, meeting_date, title, etc.)."""
 
+    REVIEWED_FACT = "REVIEWED_FACT"
+    """A human-reviewed extraction fact (Stage 53A).
+
+    Additive member.  It is produced only by the read-only
+    ``ReviewedFactAdapter``, which nothing in the retrieval, indexing or
+    answer path consumes yet.  It is distinct from OBSERVATION on purpose:
+    a reviewed fact is anchored to a stable fact id, not to a mention.
+    """
+
 
 # ---------------------------------------------------------------------------
 # EvidenceItem

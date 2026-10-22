@@ -51,4 +51,11 @@ export const queryKeys = {
   jobs: (organisationId: string) => ["tl", scope(organisationId), "jobs"] as const,
   diagnostics: (organisationId: string) =>
     ["tl", scope(organisationId), "diagnostics"] as const,
+  reviewFacts: (
+    organisationId: string,
+    meetingId: string,
+    filters?: Record<string, unknown>,
+  ) => ["tl", scope(organisationId), "review", "facts", meetingId, filters ?? null] as const,
+  reviewFact: (organisationId: string, factId: string) =>
+    ["tl", scope(organisationId), "review", "fact", factId] as const,
 };

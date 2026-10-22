@@ -162,6 +162,28 @@ def get_evidence_retrieval_service(
     )
 
 
+def _build_reviewed_fact_resolver(ctx: Authorisation):
+    """The fail-closed reviewed-fact resolver for this request (Stage 53B).
+
+    It resolves an indexed record to the *currently eligible* fact through
+    the tenant-scoped review boundary.  When the feature flag is off it
+    resolves nothing, so reviewed-fact records stay invisible even if they
+    exist in the index from an earlier enabled run.
+    """
+    from app.services.effective_facts_service import EffectiveFactsService
+    from app.services.review_service import FactReviewService
+    from app.services.reviewed_fact_adapter import ReviewedFactAdapter
+    from app.services.reviewed_fact_resolver import ReviewedFactResolver
+
+    review_service = FactReviewService(
+        review_repository=ctx.repos.reviews,
+        extraction_repository=ctx.repos.extractions,
+    )
+    effective = EffectiveFactsService(review_service)
+    adapter = ReviewedFactAdapter(effective, ctx.repos.meetings)
+    return ReviewedFactResolver(adapter)
+
+
 def get_natural_language_query_service(
     ctx: Authorisation = Depends(get_request_context),
     retrieval_svc: EvidenceRetrievalService = Depends(get_evidence_retrieval_service),
@@ -191,6 +213,7 @@ def get_natural_language_query_service(
         semantic_corpus_provider=lambda current_time: retrieval_svc.build_semantic_corpus(current_time),
         current_revision_lookup=_current_revision,
         organisation_id=ctx.organisation_id,
+        reviewed_fact_resolver=_build_reviewed_fact_resolver(ctx),
     )
     # Stage 34 routing fallback: UNKNOWN questions probe the same bounded,
     # revision-guarded semantic path for overlapping citable evidence.
@@ -201,6 +224,7 @@ def get_natural_language_query_service(
         corpus_provider=lambda current_time: retrieval_svc.build_semantic_corpus(current_time),
         current_revision_lookup=_current_revision,
         organisation_id=ctx.organisation_id,
+        record_resolver=_build_reviewed_fact_resolver(ctx),
     )
     return NaturalLanguageQueryService(
         intent_svc=_intent_service,

@@ -173,6 +173,14 @@ export function MeetingFactsSection({ meetingId }: { meetingId: string }): React
     <Section
       title="Facts"
       description="Decisions, tasks, issues, and risks exactly as extracted from this transcript."
+      actions={
+        <Link
+          className="tl-btn tl-btn-secondary tl-btn-sm"
+          to={`/app/meetings/${encodeURIComponent(meetingId)}/review`}
+        >
+          Review facts
+        </Link>
+      }
     >
       {extraction.isLoading ? <SectionSkeleton label="Loading extracted facts" /> : null}
       {!extraction.isLoading && extraction.isError ? (

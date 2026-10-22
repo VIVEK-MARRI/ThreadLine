@@ -39,6 +39,9 @@ from app.schemas.review import (
     ReviewListResponse,
     ReviewRejectRequest,
     ReviewRevisionSchema,
+    ReviewSyncMeetingResult,
+    ReviewSyncRequest,
+    ReviewSyncResponse,
 )
 from app.services.review_service import (
     FactNotFoundError,
@@ -77,16 +80,89 @@ def get_review_repository() -> AbstractFactReviewRepository:
 
 
 # ---------------------------------------------------------------------------
+# Reviewed-fact index integration (Stage 53B)
+# ---------------------------------------------------------------------------
+
+def _current_revision_lookup(ctx: Authorisation):
+    """The meeting's authoritative current source revision, tenant-scoped."""
+    def _lookup(meeting_id):
+        if meeting_id is None:
+            return None
+        meeting = ctx.repos.meetings.get_by_id(meeting_id)
+        if meeting is None:
+            return None
+        try:
+            return int(getattr(meeting, "source_revision", 1) or 1)
+        except (TypeError, ValueError):
+            return None
+
+    return _lookup
+
+
+def _build_reviewed_fact_adapter(ctx: Authorisation):
+    """The Stage 53A adapter over the tenant-scoped review boundary."""
+    from app.services.effective_facts_service import EffectiveFactsService
+    from app.services.reviewed_fact_adapter import ReviewedFactAdapter
+
+    review_service = FactReviewService(
+        review_repository=ctx.repos.reviews,
+        extraction_repository=ctx.repos.extractions,
+    )
+    # The policy is resolved from the current configuration at construction
+    # time, so the adapter always reflects the active inclusion policy.
+    effective = EffectiveFactsService(review_service)
+    return ReviewedFactAdapter(effective, ctx.repos.meetings)
+
+
+def get_reviewed_fact_index_service(
+    ctx: Authorisation = Depends(get_request_context),
+):
+    """FastAPI dependency providing the tenant-scoped index reconciler."""
+    from app.api.query import _embedding_provider
+    from app.services.reviewed_fact_index_service import ReviewedFactIndexService
+    from app.services.semantic_indexing_service import SemanticIndexingService
+
+    indexing = SemanticIndexingService(
+        embedding_provider=_embedding_provider,
+        repository=ctx.repos.semantic,
+        embedding_model_name=settings.active_embedding_model,
+        representation_version=settings.active_representation_version,
+        current_revision_lookup=_current_revision_lookup(ctx),
+    )
+    return ReviewedFactIndexService(
+        adapter=_build_reviewed_fact_adapter(ctx),
+        indexing_service=indexing,
+        semantic_repository=ctx.repos.semantic,
+        meeting_repository=ctx.repos.meetings,
+        current_revision_lookup=_current_revision_lookup(ctx),
+        embedding_model_name=settings.active_embedding_model,
+        representation_version=settings.active_representation_version,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Dependency injection
 # ---------------------------------------------------------------------------
 
 def get_review_service(
     ctx: Authorisation = Depends(get_request_context),
 ) -> FactReviewService:
-    """FastAPI dependency providing a tenant-scoped review service."""
+    """FastAPI dependency providing a tenant-scoped review service.
+
+    The service is given a post-commit hook (Stage 53B): after a decision
+    is durably committed, the reviewed-fact index records for that meeting
+    are reconciled.  The hook never decides eligibility, never writes a
+    review decision, and never bumps a source revision or schedules work.
+    """
+    indexer = get_reviewed_fact_index_service(ctx)
+
+    def _reconcile(meeting_id: str, fact_ids: list[str]) -> None:
+        indexer.sync_meeting(meeting_id)
+
     return FactReviewService(
         review_repository=ctx.repos.reviews,
         extraction_repository=ctx.repos.extractions,
+        on_decision=_reconcile,
     )
 
 
@@ -389,6 +465,46 @@ def bulk_confirm_facts(
         affected=result.affected,
         fact_ids=result.fact_ids,
         skipped=result.skipped,
+    )
+
+
+@router.post(
+    "/sync",
+    response_model=ReviewSyncResponse,
+    summary="Reconcile reviewed facts with the semantic index",
+    description=(
+        "Bring the semantic index in step with the currently eligible "
+        "reviewed facts of this organisation, or of one meeting.  This is "
+        "derived-data work: no meeting is re-extracted, no review decision "
+        "is changed, and no source revision moves.  With "
+        "REVIEWED_FACTS_IN_INTELLIGENCE=off the endpoint reports that "
+        "indexing is disabled and changes nothing."
+    ),
+)
+def sync_reviewed_facts(
+    payload: ReviewSyncRequest | None = None,
+    _ctx: Authorisation = Depends(require_fact_review),
+    indexer=Depends(get_reviewed_fact_index_service),
+) -> ReviewSyncResponse:
+    request = payload or ReviewSyncRequest()
+    results = indexer.sync_organisation(
+        meeting_id=request.meeting_id, limit=request.limit
+    )
+    return ReviewSyncResponse(
+        enabled=indexer.enabled,
+        meetings=len(results),
+        indexed=sum(result.indexed for result in results),
+        removed=sum(result.removed for result in results),
+        failed=sum(result.failed for result in results),
+        details=[
+            ReviewSyncMeetingResult(
+                meeting_id=result.meeting_id,
+                indexed=result.indexed,
+                removed=result.removed,
+                failed=result.failed,
+            )
+            for result in results
+        ],
     )
 
 

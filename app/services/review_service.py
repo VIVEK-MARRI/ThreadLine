@@ -199,10 +199,30 @@ class FactReviewService:
         extraction_repository: AbstractExtractionRepository,
         *,
         clock=None,
+        on_decision=None,
     ) -> None:
+        """
+        Parameters
+        ----------
+        review_repository:
+            Storage for the current review state and its revision history.
+        extraction_repository:
+            Storage for the stored extraction results.
+        clock:
+            Callable returning the current time (injectable for tests).
+        on_decision:
+            Optional callable ``(meeting_id, fact_ids)`` invoked **after** a
+            decision has been durably committed (Stage 53B).  It is the
+            integration point for derived data — the semantic index
+            reconciliation — and it never decides whether a fact is
+            eligible.  A no-op decision (confirming an already-confirmed
+            fact) does not invoke it, and a hook that fails never rolls the
+            committed decision back.
+        """
         self._reviews = review_repository
         self._extractions = extraction_repository
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._on_decision = on_decision
 
     # -- helpers ----------------------------------------------------------
 
@@ -219,6 +239,29 @@ class FactReviewService:
         created as ``proposed`` — the machine's suggestion, with no human
         decision attached.  The operation is idempotent.
         """
+        return self._states_of(meeting_id, materialise=True)
+
+    def derive_states(self, meeting_id: str) -> list[ReviewState]:
+        """Return every fact's review state as a projection, without writing.
+
+        A **read**: facts that already have a persisted state are returned
+        exactly as stored; facts without one are derived in memory as
+        ``proposed`` and are **not** written — no review row, no proposal
+        revision, no revision-version change, ever.  A caller that only
+        reads (an adapter, a report) uses this; a caller that manages the
+        review workflow uses :meth:`ensure_states`, which is the only
+        path that materialises.
+
+        A derived fact carries exactly what :meth:`ensure_states` would
+        persist if it ran next: the same fact identity, the same
+        ``proposed`` status and values, the same evidence and grounding
+        fields, ``revision_version=1``.  Its timestamps describe when the
+        projection was computed and are never stored.
+        """
+        return self._states_of(meeting_id, materialise=False)
+
+    def _states_of(self, meeting_id: str, *, materialise: bool) -> list[ReviewState]:
+        """The one traversal both the materialising and the derived read use."""
         result = self._extraction_for(meeting_id)
         if result is None:
             return []
@@ -236,49 +279,66 @@ class FactReviewService:
             if existing is not None:
                 states.append(existing)
                 continue
-            state = ReviewState(
-                fact_id=fact_id,
-                meeting_id=meeting_id,
-                organisation_id=result.organisation_id,
-                fact_type=fact.fact_type,
-                status=ReviewStatus.PROPOSED,
-                effective_values=fact.values(),
-                original_values=fact.values(),
-                evidence_excerpt=fact.evidence.source_text,
-                evidence_start=fact.evidence.transcript_start,
-                evidence_end=fact.evidence.transcript_end,
-                match_type=fact.evidence.match_type,
-                match_score=fact.evidence.match_score,
-                speaker=fact.evidence.speaker,
-                grounded=fact.evidence.grounded,
-                legacy=False,
-                source_revision=int(result.source_revision or 1),
-                revision_version=1,
-                created_at=now,
-                updated_at=now,
-            )
-            revision = ReviewRevision(
-                revision_id=str(uuid.uuid4()),
-                fact_id=fact_id,
-                meeting_id=meeting_id,
-                organisation_id=result.organisation_id,
-                fact_type=fact.fact_type,
-                sequence=1,
-                action=ReviewAction.PROPOSED,
-                resulting_status=ReviewStatus.PROPOSED,
-                reviewer_user_id=None,
-                reviewed_at=now,
-                reason=None,
-                previous_values={},
-                resulting_values=fact.values(),
-                evidence_start=fact.evidence.transcript_start,
-                evidence_end=fact.evidence.transcript_end,
-                source_revision=int(result.source_revision or 1),
-                created_at=now,
-            )
-            self._reviews.apply_review(state, revision, expected_version=0)
+            state = self._proposal_state(fact, fact_id, result, meeting_id, now)
+            if materialise:
+                revision = ReviewRevision(
+                    revision_id=str(uuid.uuid4()),
+                    fact_id=fact_id,
+                    meeting_id=meeting_id,
+                    organisation_id=result.organisation_id,
+                    fact_type=fact.fact_type,
+                    sequence=1,
+                    action=ReviewAction.PROPOSED,
+                    resulting_status=ReviewStatus.PROPOSED,
+                    reviewer_user_id=None,
+                    reviewed_at=now,
+                    reason=None,
+                    previous_values={},
+                    resulting_values=fact.values(),
+                    evidence_start=fact.evidence.transcript_start,
+                    evidence_end=fact.evidence.transcript_end,
+                    source_revision=int(result.source_revision or 1),
+                    created_at=now,
+                )
+                self._reviews.apply_review(state, revision, expected_version=0)
             states.append(state)
         return states
+
+    def _proposal_state(
+        self,
+        fact: ExtractedFact,
+        fact_id: str,
+        result: ExtractionResult,
+        meeting_id: str,
+        now: datetime,
+    ) -> ReviewState:
+        """Build the in-memory ``proposed`` state of a not-yet-reviewed fact.
+
+        Shared by :meth:`ensure_states` (which then persists it) and
+        :meth:`derive_states` (which returns it as a projection), so both
+        paths can never drift apart on identity, values or provenance.
+        """
+        return ReviewState(
+            fact_id=fact_id,
+            meeting_id=meeting_id,
+            organisation_id=result.organisation_id,
+            fact_type=fact.fact_type,
+            status=ReviewStatus.PROPOSED,
+            effective_values=fact.values(),
+            original_values=fact.values(),
+            evidence_excerpt=fact.evidence.source_text,
+            evidence_start=fact.evidence.transcript_start,
+            evidence_end=fact.evidence.transcript_end,
+            match_type=fact.evidence.match_type,
+            match_score=fact.evidence.match_score,
+            speaker=fact.evidence.speaker,
+            grounded=fact.evidence.grounded,
+            legacy=False,
+            source_revision=int(result.source_revision or 1),
+            revision_version=1,
+            created_at=now,
+            updated_at=now,
+        )
 
     def _state_for(self, fact_id: str) -> ReviewState:
         state = self._reviews.get_state(fact_id)
@@ -325,6 +385,7 @@ class FactReviewService:
         action: ReviewAction,
         reviewer_user_id: Optional[str],
         reason: Optional[str],
+        notify: bool = True,
     ) -> ReviewState:
         now = self._now()
         previous_values = dict(state.effective_values)
@@ -354,7 +415,29 @@ class FactReviewService:
             )
         except StaleReviewWriteError as exc:
             raise ReviewConflictError(str(exc)) from exc
+        if notify:
+            # Only after the durable write succeeded: a stale or failed
+            # write must never reach a derived store.
+            self._notify_decision(updated.meeting_id, [updated.fact_id])
         return updated
+
+    def _notify_decision(self, meeting_id: str, fact_ids: list[str]) -> None:
+        """Tell the integration boundary that a decision was committed.
+
+        The hook is best-effort by design: the review decision is already
+        durable, and a failing integration (for example a failed index
+        reconciliation) must never be reported as a rolled-back review.
+        """
+        if self._on_decision is None:
+            return
+        try:
+            self._on_decision(meeting_id, list(fact_ids))
+        except Exception as exc:  # a committed decision is never undone
+            logger.warning(
+                "review decision hook failed for meeting %s: %s",
+                meeting_id,
+                type(exc).__name__,
+            )
 
     # -- reads ------------------------------------------------------------
 
@@ -400,6 +483,16 @@ class FactReviewService:
         reason: Optional[str] = None,
     ) -> ReviewState:
         """Confirm a fact, or record a rejection reversal."""
+        return self._confirm(fact_id, reviewer_user_id, reason)
+
+    def _confirm(
+        self,
+        fact_id: str,
+        reviewer_user_id: Optional[str],
+        reason: Optional[str] = None,
+        notify: bool = True,
+    ) -> ReviewState:
+        """Confirm a fact; ``notify`` controls the post-commit hook."""
         state = self._state_for(fact_id)
         if state.status == ReviewStatus.CONFIRMED:
             # Idempotent: no duplicate revision, no state change.
@@ -412,6 +505,7 @@ class FactReviewService:
                 ReviewAction.CONFIRMED,
                 reviewer_user_id,
                 reason,
+                notify=notify,
             )
         if state.status in (ReviewStatus.PROPOSED, ReviewStatus.EDITED):
             return self._commit(
@@ -421,6 +515,7 @@ class FactReviewService:
                 ReviewAction.CONFIRMED,
                 reviewer_user_id,
                 reason,
+                notify=notify,
             )
         raise InvalidReviewTransitionError(
             f"cannot confirm a fact in status '{state.status.value}'"
@@ -500,6 +595,10 @@ class FactReviewService:
         """
         result = BulkReviewResult()
         seen: set[str] = set()
+        # Facts that actually changed, grouped by meeting.  Skipped facts
+        # are never included: an unchanged fact must not be reconciled as
+        # though it had changed.
+        changed: dict[str, list[str]] = {}
         for fact_id in fact_ids:
             if fact_id in seen:
                 result.skipped.append(
@@ -520,7 +619,9 @@ class FactReviewService:
                 )
                 continue
             try:
-                updated = self.confirm(fact_id, reviewer_user_id, reason)
+                updated = self._confirm(
+                    fact_id, reviewer_user_id, reason, notify=False
+                )
             except (InvalidReviewTransitionError, ReviewConflictError) as exc:
                 result.skipped.append({"fact_id": fact_id, "reason": str(exc)})
                 continue
@@ -529,5 +630,9 @@ class FactReviewService:
             result.revisions.append(
                 self._reviews.list_revisions(fact_id)[-1]
             )
+            changed.setdefault(updated.meeting_id, []).append(fact_id)
             _ = updated
+        # One notification per meeting, carrying only the changed facts.
+        for meeting_id, changed_ids in changed.items():
+            self._notify_decision(meeting_id, changed_ids)
         return result

@@ -65,6 +65,7 @@ def _build_tenant_graph(organisation_id: str) -> dict:
     from app.services.correlation_service import CorrelationService
     from app.services.dependency_graph_service import DependencyGraphService
     from app.services.dependency_resolution_service import DependencyResolutionService
+    from app.services.effective_facts_service import EffectiveFactsService
     from app.services.entity_observation_service import EntityObservationService
     from app.services.entity_relationship_service import EntityRelationshipService
     from app.services.evidence_retrieval_service import EvidenceRetrievalService
@@ -78,6 +79,9 @@ def _build_tenant_graph(organisation_id: str) -> dict:
     from app.services.organisational_memory_service import OrganisationalMemoryService
     from app.services.portfolio_intelligence_service import PortfolioIntelligenceService
     from app.services.resolution_service import ResolutionService
+    from app.services.review_service import FactReviewService
+    from app.services.reviewed_fact_adapter import ReviewedFactAdapter
+    from app.services.reviewed_fact_index_service import ReviewedFactIndexService
     from app.services.semantic_indexing_service import SemanticIndexingService
     from app.services.temporal_state_service import TemporalStateService
     from app.services.unified_timeline_service import UnifiedTimelineService
@@ -219,6 +223,27 @@ def _build_tenant_graph(organisation_id: str) -> dict:
         representation_version=settings.active_representation_version,
         current_revision_lookup=_revision_lookup,
     )
+    # Stage 53B: the reviewed-fact index reconciler for this tenant.  It
+    # reuses the same scoped repositories and the same semantic indexer, so
+    # a worker's writes are tenant-pinned and revision-guarded exactly like
+    # the observation-derived records.
+    reviewed_fact_indexer = ReviewedFactIndexService(
+        adapter=ReviewedFactAdapter(
+            EffectiveFactsService(
+                FactReviewService(
+                    review_repository=repos.reviews,
+                    extraction_repository=repos.extractions,
+                )
+            ),
+            repos.meetings,
+        ),
+        indexing_service=semantic_indexing,
+        semantic_repository=repos.semantic,
+        meeting_repository=repos.meetings,
+        current_revision_lookup=_revision_lookup,
+        embedding_model_name=settings.active_embedding_model,
+        representation_version=settings.active_representation_version,
+    )
     pipeline = MeetingPipelineOrchestrator(
         extraction_repository=repos.extractions,
         mention_repository=repos.mentions,
@@ -244,6 +269,7 @@ def _build_tenant_graph(organisation_id: str) -> dict:
             repos.meetings, repos.entities, repos.mentions
         ),
         meeting_repository=repos.meetings,
+        reviewed_fact_indexer=reviewed_fact_indexer,
     )
     extraction_service = ExtractionService(
         meeting_repository=repos.meetings,

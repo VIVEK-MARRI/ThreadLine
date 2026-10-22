@@ -81,11 +81,17 @@ class LexicalSufficiencyFallback(AbstractQueryFallbackStrategy):
         corpus_provider,
         current_revision_lookup=None,
         organisation_id: str | None = None,
+        record_resolver=None,
     ) -> None:
         self._semantic = semantic_service
         self._corpus_provider = corpus_provider
         self._current_revision_lookup = current_revision_lookup
         self._organisation_id = organisation_id
+        # Stage 53B: an optional record-aware resolver for evidence whose
+        # authoritative source is not the observation corpus (reviewed
+        # facts).  It may only rehydrate a record it can prove is still
+        # eligible; anything else stays excluded.
+        self._record_resolver = record_resolver
 
     def probe(
         self,
@@ -98,13 +104,18 @@ class LexicalSufficiencyFallback(AbstractQueryFallbackStrategy):
             return []
         try:
             corpus = {item.evidence_id: item for item in self._corpus_provider(current_time)}
-            matches = self._semantic.search_persisted(
-                query=question,
-                source_lookup=corpus.get,
-                top_k=min(max(1, max_items), FALLBACK_PROBE_TOP_K),
-                current_revision_lookup=self._current_revision_lookup,
-                organisation_id=self._organisation_id,
-            )
+            search_kwargs = {
+                "query": question,
+                "source_lookup": corpus.get,
+                "top_k": min(max(1, max_items), FALLBACK_PROBE_TOP_K),
+                "current_revision_lookup": self._current_revision_lookup,
+                "organisation_id": self._organisation_id,
+            }
+            if self._record_resolver is not None:
+                # Only passed when a resolver exists, so the probe keeps the
+                # exact call shape it had before reviewed facts existed.
+                search_kwargs["record_resolver"] = self._record_resolver
+            matches = self._semantic.search_persisted(**search_kwargs)
         except (EmbeddingError, KeyError, ValueError, TypeError, AttributeError) as exc:
             # Probe failure = insufficient evidence, never a broken query.
             logger.warning("fallback semantic probe failed: %s", type(exc).__name__)

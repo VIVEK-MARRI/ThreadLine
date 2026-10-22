@@ -101,8 +101,38 @@ class EffectiveFactsService:
 
         The review state is materialised first, so facts that were never
         reviewed are included as ``proposed`` under the default policy.
+        This is the right read for callers that manage the review
+        workflow; it writes review rows for facts that had none.
         """
-        states = self._reviews.ensure_states(meeting_id)
+        return self._effective(
+            self._reviews.ensure_states(meeting_id), fact_type
+        )
+
+    def derive_effective_facts(
+        self,
+        meeting_id: str,
+        *,
+        fact_type: Optional[str] = None,
+    ) -> list[ReviewState]:
+        """Return the effective facts under the active policy, read-only.
+
+        The **same policy** as :meth:`get_effective_facts`, applied to a
+        **derived** review state instead of a materialised one: facts
+        that were never reviewed are included as ``proposed`` under the
+        default policy without creating any review row, proposal revision
+        or version change.  Not a single write — not even on the first
+        call.
+        """
+        return self._effective(
+            self._reviews.derive_states(meeting_id), fact_type
+        )
+
+    def _effective(
+        self,
+        states: list[ReviewState],
+        fact_type: Optional[str],
+    ) -> list[ReviewState]:
+        """Apply the inclusion policy, then the fact-type filter, once."""
         effective = [
             state
             for state in states

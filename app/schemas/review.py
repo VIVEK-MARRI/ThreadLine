@@ -191,3 +191,54 @@ class ReviewActionResponse(BaseModel):
     revision: ReviewRevisionSchema = Field(
         ..., description="The revision the decision produced."
     )
+
+
+class ReviewSyncRequest(BaseModel):
+    """Request body for reconciling reviewed facts with the semantic index.
+
+    Additive endpoint (Stage 53B).  With no meeting id the whole
+    organisation is reconciled, bounded by ``limit`` — never an unbounded
+    per-request rebuild, and never a re-extraction.
+    """
+
+    meeting_id: Optional[str] = Field(
+        default=None, description="Reconcile one meeting only."
+    )
+    limit: int = Field(
+        default=100,
+        ge=1,
+        le=1000,
+        description="Maximum number of meetings to reconcile.",
+    )
+
+
+class ReviewSyncMeetingResult(BaseModel):
+    """The reconciliation outcome for one meeting."""
+
+    meeting_id: str = Field(..., description="The meeting that was reconciled.")
+    indexed: int = Field(..., ge=0, description="Facts written to the index.")
+    removed: int = Field(
+        ..., ge=0, description="Index records removed for ineligible facts."
+    )
+    failed: int = Field(..., ge=0, description="Facts that could not be indexed.")
+
+
+class ReviewSyncResponse(BaseModel):
+    """Response body for a reviewed-fact index reconciliation."""
+
+    enabled: bool = Field(
+        ...,
+        description=(
+            "Whether reviewed-fact indexing is enabled.  When it is off "
+            "nothing is indexed and nothing is removed."
+        ),
+    )
+    meetings: int = Field(..., ge=0, description="Meetings reconciled.")
+    indexed: int = Field(..., ge=0, description="Facts written to the index.")
+    removed: int = Field(
+        ..., ge=0, description="Index records removed for ineligible facts."
+    )
+    failed: int = Field(..., ge=0, description="Facts that could not be indexed.")
+    details: list[ReviewSyncMeetingResult] = Field(
+        default_factory=list, description="Per-meeting outcome."
+    )

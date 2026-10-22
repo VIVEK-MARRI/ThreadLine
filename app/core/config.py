@@ -123,6 +123,20 @@ class Settings(BaseSettings):
     # facts: they are usable before anyone has reviewed them.
     intelligence_include: str = "confirmed_and_proposed"
 
+    # ---- Reviewed facts in intelligence (Stage 53B) ----
+    # Whether human-reviewed facts may enter the semantic index and be
+    # retrieved by natural-language answers.
+    #   off      - reviewed facts are never indexed and never returned from
+    #              retrieval, even if obsolete records exist in the index
+    #              from an earlier enabled run.  The default: current
+    #              behaviour is unchanged.
+    #   indexed  - policy-permitted reviewed facts are indexed and may be
+    #              retrieved, subject to a fail-closed eligibility check
+    #              against the current effective-fact policy.
+    # This flag never changes the effective-fact policy itself; it only
+    # decides whether reviewed facts may be *searched*.
+    reviewed_facts_in_intelligence: str = "off"
+
     @field_validator(
         "source_repository_backend",
         "semantic_index_backend",
@@ -220,6 +234,29 @@ class Settings(BaseSettings):
                 f"got '{value}'"
             )
         return normalized
+
+    @field_validator("reviewed_facts_in_intelligence")
+    @classmethod
+    def known_reviewed_facts_in_intelligence(cls, value: str) -> str:
+        allowed = {"off", "indexed"}
+        normalized = value.lower()
+        if normalized not in allowed:
+            raise ValueError(
+                f"reviewed_facts_in_intelligence must be one of {sorted(allowed)}, "
+                f"got '{value}'"
+            )
+        return normalized
+
+    @property
+    def reviewed_facts_indexed(self) -> bool:
+        """Whether reviewed facts may enter the semantic index (Stage 53B).
+
+        The **single** interpretation point of
+        ``REVIEWED_FACTS_IN_INTELLIGENCE``.  Every consumer asks this
+        property instead of re-reading or re-interpreting the setting, so
+        the flag can never mean two different things in two places.
+        """
+        return self.reviewed_facts_in_intelligence == "indexed"
 
     model_config = ConfigDict(
         env_file=".env",

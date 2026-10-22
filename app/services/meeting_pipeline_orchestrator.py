@@ -40,6 +40,7 @@ class MeetingPipelineOrchestrator:
         observation_service=None,
         ownership_checker: Callable[[], None] | None = None,
         meeting_repository=None,
+        reviewed_fact_indexer=None,
     ) -> None:
         self._extraction_repository = extraction_repository
         self._mention_repository = mention_repository
@@ -52,6 +53,10 @@ class MeetingPipelineOrchestrator:
         self._observation_service = observation_service
         self._ownership_checker = ownership_checker
         self._meeting_repository = meeting_repository
+        # Stage 53B: the reviewed-fact index reconciler.  Optional, and it
+        # decides nothing on its own — it reconciles the derived index with
+        # the facts the effective-fact policy permits.
+        self._reviewed_fact_indexer = reviewed_fact_indexer
 
     def set_ownership_checker(self, checker: Callable[[], None] | None) -> None:
         self._ownership_checker = checker
@@ -62,6 +67,7 @@ class MeetingPipelineOrchestrator:
             self._resolution_service,
             self._dependency_resolution_service,
             self._semantic_indexing_service,
+            self._reviewed_fact_indexer,
         ):
             setter = getattr(service, "set_ownership_checker", None)
             if callable(setter):
@@ -168,6 +174,16 @@ class MeetingPipelineOrchestrator:
                 source_revision=source_revision,
                 meeting_id=meeting_id,
             )
+
+        # Stage 53B: the meeting's reviewed facts are reconciled with the
+        # index here, so a meeting that is processed (or re-processed) has
+        # its policy-permitted facts searchable without a separate backfill
+        # run.  The reconciler is a no-op while the feature flag is off, and
+        # it never re-extracts, never bumps a source revision and never
+        # schedules work.
+        if self._reviewed_fact_indexer is not None:
+            self._assert_owned()
+            self._reviewed_fact_indexer.sync_meeting(meeting_id)
 
     def _require_extraction(self, meeting_id: str) -> None:
         if self._extraction_repository.get_by_meeting_id(meeting_id) is None:

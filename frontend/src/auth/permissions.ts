@@ -67,3 +67,13 @@ export function canReadEntity(role: Role | null): boolean {
 export function canRecordEntity(role: Role | null): boolean {
   return role !== null;
 }
+
+/* Fact-review affordances mirror backend ROLE_PERMISSIONS (Stage 51):
+ * FACT_REVIEW is granted to OWNER and ADMIN.  MEMBER does not hold it —
+ * reviewing an AI-extracted fact changes what the organisation treats as
+ * true, which is an editorial act rather than a reading one.  These
+ * helpers only hide affordances the caller cannot use; the backend remains
+ * authoritative and a 403 is always handled as a denial. */
+export function canReviewFacts(role: Role | null): boolean {
+  return roleAtLeast(role, "ADMIN");
+}

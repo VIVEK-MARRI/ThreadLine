@@ -27,11 +27,52 @@ import logging
 from dataclasses import dataclass
 from typing import Optional
 
-from app.models.natural_language import EvidenceItem
+from app.models.natural_language import EvidenceItem, EvidenceType
 from app.providers.embedding_base import AbstractEmbeddingProvider
 from app.repositories.semantic_index_repository import AbstractSemanticIndexRepository
 
 logger = logging.getLogger(__name__)
+
+
+def _reviewed_fact_provenance_suffix(item: EvidenceItem) -> str:
+    """The review provenance a reviewed fact's representation carries.
+
+    Only the fields that a review decision can change are included, so the
+    suffix is stable while the fact is stable: the review status, the
+    provenance marker (a human decision or an AI proposal) and the
+    grounding verdict.  A missing field is reported as ``unknown`` rather
+    than guessed.
+    """
+    metadata = item.metadata or {}
+    review_status = metadata.get("review_status") or "unknown"
+    provenance = metadata.get("provenance") or "unknown"
+    if "grounded" in metadata:
+        grounding = "verified" if metadata.get("grounded") is True else "unverified"
+    else:
+        grounding = "unknown"
+    return (
+        f"review_status={review_status} | provenance={provenance} | "
+        f"grounding={grounding}"
+    )
+
+
+def _resolve_via(record_resolver, record):
+    """Resolve one record through a dedicated resolver, failing closed.
+
+    A resolver that raises must never break retrieval for the other
+    candidates: the record simply stays excluded, exactly as it would
+    without a resolver at all.  The log carries the record identifier
+    only — never evidence text.
+    """
+    try:
+        return record_resolver(record)
+    except Exception as exc:  # fail closed: derived data must not break a query
+        logger.warning(
+            "record resolver failed for %s: %s",
+            getattr(record, "evidence_id", "?"),
+            type(exc).__name__,
+        )
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -234,12 +275,23 @@ class SemanticEvidenceRetrievalService:
         top_k: int = 5,
         current_revision_lookup=None,
         organisation_id=None,
+        record_resolver=None,
     ) -> list[SemanticEvidenceMatch]:
         """Search the full active persisted corpus and rehydrate source items.
 
         ``source_lookup`` must return the authoritative EvidenceItem for an
         evidence ID, or None when the source item no longer exists. Stale
         records are excluded without indexing or mutating any repository.
+
+        ``record_resolver`` is an optional, record-aware rehydration path
+        (Stage 53B) for evidence whose authoritative source is not part of
+        the observation corpus — currently reviewed facts, which are derived
+        from the review store and are policy-scoped.  It is consulted **only
+        when the source lookup found nothing**, and a resolver that raises,
+        returns None, or cannot vouch for a record simply leaves that
+        record excluded: the index is derived data and never the authority
+        on whether a record is still eligible.  Observation-derived
+        evidence keeps its existing behaviour exactly.
 
         ``current_revision_lookup`` is optional; when provided it maps a
         meeting_id to the meeting's authoritative current source revision.
@@ -278,6 +330,12 @@ class SemanticEvidenceRetrievalService:
             ):
                 continue
             evidence = source_lookup(record.evidence_id)
+            if evidence is None and record_resolver is not None:
+                # The corpus did not vouch for this record.  A dedicated
+                # resolver may still rehydrate it, but only if it can prove
+                # the record is currently eligible; anything else stays
+                # excluded (fail closed).
+                evidence = _resolve_via(record_resolver, record)
             if evidence is None:
                 continue
             expected_hash = SemanticIndexingService._compute_representation_hash(
@@ -319,6 +377,25 @@ class SemanticEvidenceRetrievalService:
         Format:
             TYPE | ENTITY | SUMMARY | SOURCE_TEXT
 
+        For ``REVIEWED_FACT`` items (Stage 53B) a provenance suffix is
+        appended, so the *representation itself* carries the review status,
+        the provenance marker and the grounding verdict::
+
+            TYPE | ENTITY | SUMMARY | SOURCE_TEXT | review_status=... | provenance=... | grounded=...
+
+        Why: the index detects change by hashing this string, and a review
+        decision (proposed -> confirmed -> rejected) does not change the
+        summary or the excerpt.  Without the suffix a decision would leave
+        the fingerprint — and therefore the stored embedding — untouched,
+        and the corpus would keep serving a record whose provenance no
+        longer exists.  With it, a decision changes the fingerprint and the
+        existing change-detection mechanism re-embeds exactly the affected
+        record.
+
+        The observation-derived format is **unchanged**: an existing
+        observation record keeps its hash, so no observation is re-embedded
+        and no representation version bump is required.
+
         This representation is DATA ONLY.
         It does NOT include system instructions or provider prompts.
 
@@ -341,6 +418,9 @@ class SemanticEvidenceRetrievalService:
         # Include source_text if available (but treat as data only)
         if item.source_text:
             parts.append(item.source_text)
+
+        if item.evidence_type == EvidenceType.REVIEWED_FACT:
+            parts.append(_reviewed_fact_provenance_suffix(item))
 
         # Join with ' | ' separator
         representation = " | ".join(parts)

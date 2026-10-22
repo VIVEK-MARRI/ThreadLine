@@ -76,6 +76,7 @@ class HybridEvidenceRetrievalService:
         semantic_corpus_provider=None,
         current_revision_lookup=None,
         organisation_id: Optional[str] = None,
+        reviewed_fact_resolver=None,
     ) -> None:
         """
         Parameters
@@ -94,12 +95,21 @@ class HybridEvidenceRetrievalService:
         organisation_id:
             Tenant barrier forwarded to semantic persisted search.  Production
             query paths MUST pass it; None preserves legacy behaviour.
+        reviewed_fact_resolver:
+            Optional ``(record) -> EvidenceItem | None`` resolver (Stage 53B)
+            for reviewed facts, whose authoritative source is the review
+            store rather than the observation corpus.  Consulted only for
+            candidate records the corpus did not resolve, and it may only
+            rehydrate a record it can prove is currently eligible.  None
+            keeps the behaviour of every earlier stage: unresolvable
+            records stay excluded.
         """
         self._structured = structured_service
         self._semantic = semantic_service
         self._semantic_corpus_provider = semantic_corpus_provider
         self._current_revision_lookup = current_revision_lookup
         self._organisation_id = organisation_id
+        self._reviewed_fact_resolver = reviewed_fact_resolver
 
     def retrieve_evidence(
         self,
@@ -163,13 +173,22 @@ class HybridEvidenceRetrievalService:
         semantic_candidates = []
         if self._semantic_corpus_provider is not None:
             try:
-                semantic_matches = self._semantic.search_persisted(
-                    query=query_text,
-                    source_lookup={item.evidence_id: item for item in self._semantic_corpus_provider(current_time)}.get,
-                    top_k=max_items,
-                    current_revision_lookup=self._current_revision_lookup,
-                    organisation_id=self._organisation_id,
-                )
+                search_kwargs = {
+                    "query": query_text,
+                    "source_lookup": {
+                        item.evidence_id: item
+                        for item in self._semantic_corpus_provider(current_time)
+                    }.get,
+                    "top_k": max_items,
+                    "current_revision_lookup": self._current_revision_lookup,
+                    "organisation_id": self._organisation_id,
+                }
+                if self._reviewed_fact_resolver is not None:
+                    # Only passed when a resolver exists, so the search keeps
+                    # the exact call shape it had before reviewed facts
+                    # existed.
+                    search_kwargs["record_resolver"] = self._reviewed_fact_resolver
+                semantic_matches = self._semantic.search_persisted(**search_kwargs)
                 semantic_candidates = [match.evidence for match in semantic_matches]
                 if entity_id is not None:
                     structured_ids = {item.evidence_id for item in structured_items}

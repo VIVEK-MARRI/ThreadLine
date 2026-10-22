@@ -1,0 +1,310 @@
+/* Fact review workspace (Stage 52).
+ *
+ * Two columns on wide screens (queue, then detail), one column below
+ * 1024px.  The evidence excerpt is deliberately set apart from the
+ * structured values: a reviewer must always be able to tell what the
+ * transcript says from what a person changed.  Status is always carried by
+ * a text label as well as a tone.
+ */
+
+.tl-review-layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--tl-space-lg);
+  align-items: start;
+  margin-top: var(--tl-space-lg);
+}
+
+@media (min-width: 1024px) {
+  .tl-review-layout {
+    grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
+    gap: var(--tl-space-xl);
+  }
+}
+
+.tl-review-queue {
+  background: var(--tl-surface);
+  border: var(--tl-border);
+  border-radius: var(--tl-radius-lg);
+  padding: var(--tl-space-lg);
+}
+
+.tl-review-filters {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--tl-space-xs);
+}
+
+@media (min-width: 560px) {
+  .tl-review-filters {
+    grid-template-columns: 1fr 1fr;
+    gap: var(--tl-space-sm) var(--tl-space-md);
+  }
+}
+
+.tl-review-count {
+  margin: var(--tl-space-md) 0 var(--tl-space-sm);
+  color: var(--tl-ink-secondary);
+  font-size: var(--tl-text-secondary-size);
+}
+
+.tl-review-queue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--tl-space-xs);
+  max-height: 32rem;
+  overflow-y: auto;
+}
+
+.tl-review-queue-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--tl-space-sm);
+  border: 1px solid transparent;
+  border-radius: var(--tl-radius-md);
+  padding: var(--tl-space-sm);
+}
+
+.tl-review-queue-item:hover {
+  background: var(--tl-surface-sunken);
+}
+
+.tl-review-queue-item-active {
+  background: var(--tl-surface-sunken);
+  border-color: var(--tl-line-strong);
+}
+
+.tl-review-queue-button {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tl-space-xs);
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border-radius: var(--tl-radius-sm);
+}
+
+.tl-review-queue-button:focus-visible {
+  outline: 2px solid var(--tl-primary-600);
+  outline-offset: 2px;
+}
+
+.tl-review-queue-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tl-space-xs);
+  align-items: center;
+}
+
+.tl-review-queue-summary {
+  font-size: var(--tl-text-body-size);
+  line-height: var(--tl-text-body-leading);
+  color: var(--tl-ink);
+  overflow-wrap: anywhere;
+}
+
+.tl-review-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tl-space-sm);
+  margin-top: var(--tl-space-md);
+}
+
+.tl-review-bulk {
+  margin-top: var(--tl-space-md);
+  padding-top: var(--tl-space-md);
+  border-top: 1px solid var(--tl-line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--tl-space-sm);
+  align-items: flex-start;
+}
+
+.tl-review-bulk p {
+  margin: 0;
+}
+
+.tl-review-detail-pane {
+  min-width: 0;
+}
+
+.tl-review-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tl-space-lg);
+}
+
+.tl-review-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tl-space-md);
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.tl-review-detail-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tl-space-xs);
+  align-items: center;
+  margin-bottom: var(--tl-space-xs);
+}
+
+.tl-review-detail-head p {
+  margin: 0;
+}
+
+.tl-review-fact-id {
+  overflow-wrap: anywhere;
+}
+
+/* Source evidence: read-only, visually distinct from editable values. */
+.tl-review-evidence {
+  background: var(--tl-surface-sunken);
+  border-left: 3px solid var(--tl-primary-600);
+}
+
+.tl-review-excerpt {
+  margin: 0 0 var(--tl-space-md);
+  padding: 0;
+  font-size: 1rem;
+  line-height: 1.6;
+  color: var(--tl-ink);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+.tl-review-provenance {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: var(--tl-space-sm) var(--tl-space-md);
+  margin: 0;
+}
+
+.tl-review-provenance dt {
+  font-size: var(--tl-text-meta-size);
+  font-weight: var(--tl-text-meta-weight);
+  letter-spacing: var(--tl-text-meta-spacing);
+  text-transform: uppercase;
+  color: var(--tl-ink-faint);
+  margin-bottom: 2px;
+}
+
+.tl-review-provenance dd {
+  margin: 0;
+  font-size: var(--tl-text-body-size);
+  color: var(--tl-ink);
+}
+
+.tl-review-values {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--tl-space-sm);
+}
+
+.tl-review-values > div {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2px;
+}
+
+.tl-review-values dt {
+  font-size: var(--tl-text-meta-size);
+  font-weight: var(--tl-text-meta-weight);
+  letter-spacing: var(--tl-text-meta-spacing);
+  text-transform: uppercase;
+  color: var(--tl-ink-faint);
+  display: flex;
+  align-items: center;
+  gap: var(--tl-space-xs);
+}
+
+.tl-review-values dd {
+  margin: 0;
+  font-size: var(--tl-text-body-size);
+  color: var(--tl-ink);
+  overflow-wrap: anywhere;
+}
+
+.tl-review-value-corrected dt {
+  color: var(--tl-primary-700);
+}
+
+.tl-review-corrected-badge {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.tl-review-original {
+  margin: 2px 0 0;
+  font-size: var(--tl-text-secondary-size);
+  color: var(--tl-ink-secondary);
+}
+
+.tl-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--tl-space-sm);
+}
+
+.tl-review-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tl-space-md);
+}
+
+.tl-review-form-actions {
+  display: flex;
+  gap: var(--tl-space-sm);
+}
+
+/* Append-only history */
+.tl-review-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--tl-space-sm);
+}
+
+.tl-review-revision {
+  border: 1px solid var(--tl-line);
+  border-radius: var(--tl-radius-md);
+  padding: var(--tl-space-sm) var(--tl-space-md);
+  background: var(--tl-surface);
+}
+
+.tl-review-revision-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--tl-space-sm);
+}
+
+.tl-review-revision-sequence {
+  font-family: var(--tl-font-mono);
+  font-size: var(--tl-text-caption-size);
+  color: var(--tl-ink-secondary);
+}
+
+.tl-review-revision-reason {
+  margin: var(--tl-space-xs) 0 0;
+  font-size: var(--tl-text-body-size);
+  color: var(--tl-ink);
+}
+
+.tl-review-revision p {
+  margin: 0;
+}

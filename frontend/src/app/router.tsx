@@ -40,6 +40,9 @@ const IntelligencePage = lazy(() =>
 const AskPage = lazy(() =>
   import("../features/ask/AskPage").then((m) => ({ default: m.AskPage })),
 );
+const ReviewPage = lazy(() =>
+  import("../features/review/ReviewPage").then((m) => ({ default: m.ReviewPage })),
+);
 const ActionsPage = lazy(() =>
   import("../features/actions/ActionsPage").then((m) => ({ default: m.ActionsPage })),
 );
@@ -89,6 +92,7 @@ export const appRoutes: RouteObject[] = [
           { path: "dashboard", element: <DashboardPage /> },
           { path: "meetings", element: <MeetingsPage /> },
           { path: "meetings/:meetingId", element: <MeetingDetailPage /> },
+          { path: "meetings/:meetingId/review", element: <ReviewPage /> },
           { path: "entities", element: <EntitiesPage /> },
           { path: "entities/:entityId", element: <EntityDetailPage /> },
           { path: "intelligence", element: <IntelligencePage /> },
@@ -126,6 +130,7 @@ export const ROUTE_PATHS = [
   "/app/dashboard",
   "/app/meetings",
   "/app/meetings/abc",
+  "/app/meetings/abc/review",
   "/app/entities",
   "/app/entities/abc",
   "/app/intelligence",
