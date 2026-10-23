@@ -1,7 +1,9 @@
 """Stage 53A — read-only reviewed-fact evidence adapter tests.
 
-The adapter maps policy-permitted effective facts to ``EvidenceItem``s.
-Nothing in the production pipeline consumes it yet, so these tests drive the
+The adapter maps policy-permitted *and grounded* effective facts to
+``EvidenceItem``s (the Stage 53B.2 gate adds grounding to the Stage 51
+status policy).  Nothing in the production pipeline consumes it yet, so
+these tests drive the
 adapter directly through its real dependency boundary: the real
 ``FactReviewService``, the real ``EffectiveFactsService`` policy and real
 organisation-scoped repositories over in-memory stores.
@@ -30,7 +32,7 @@ from app.models.extraction import (
 )
 from app.models.meeting import Meeting
 from app.models.natural_language import EvidenceType, _make_evidence_id
-from app.models.review import ReviewStatus, compute_fact_id
+from app.models.review import ReviewState, ReviewStatus, compute_fact_id
 from app.services.reviewed_fact_adapter import (
     PROVENANCE_AI_PROPOSED,
     PROVENANCE_REVIEWED_FACT,
@@ -183,7 +185,7 @@ class TestMapping:
         adapter = stack.adapter(ORG_A, policy_name="confirmed_and_proposed")
 
         items = adapter.build_evidence_items(MEETING)
-        assert len(items) == 4
+        assert len(items) == 3
 
         issue = _by_type(items)["issue"]
         assert issue.evidence_type == EvidenceType.REVIEWED_FACT
@@ -259,7 +261,7 @@ class TestMapping:
         adapter = stack.adapter(ORG_A, policy_name="confirmed_and_proposed")
         items = adapter.build_evidence_items(MEETING)
 
-        assert len(items) == 3
+        assert len(items) == 2
         assert fact_ids["issue"] not in {item.metadata["fact_id"] for item in items}
 
     def test_no_entity_id_or_mention_id_is_ever_assigned(self):
@@ -282,7 +284,10 @@ class TestMapping:
                 source_revision=1,
                 organisation_id=ORG_A,
                 issues=[
-                    Issue(description="Strange-spacing issue.", evidence=Evidence(source_text=excerpt))
+                    Issue(
+                        description="Strange-spacing issue.",
+                        evidence=Evidence(source_text=excerpt, grounded=True),
+                    )
                 ],
             )
         )
@@ -304,7 +309,7 @@ class TestPolicyAndGrounding:
         proposed_included = stack.adapter(
             ORG_A, policy_name="confirmed_and_proposed"
         ).build_evidence_items(MEETING)
-        assert len(proposed_included) == 4
+        assert len(proposed_included) == 3
 
         confirmed_only = stack.adapter(
             ORG_A, policy_name="confirmed_only"
@@ -321,33 +326,64 @@ class TestPolicyAndGrounding:
             fact_ids["issue"]
         ]
 
-    def test_ungrounded_fact_stays_unverified_after_a_human_decision(self):
+    def test_the_grounding_gate_admits_only_an_explicitly_true_verdict(self):
+        from app.services.reviewed_fact_adapter import _is_grounding_gate_passing
+
+        def _state(grounded: bool) -> ReviewState:
+            return ReviewState(
+                fact_id="f-1",
+                meeting_id=MEETING,
+                organisation_id=ORG_A,
+                fact_type="risk",
+                status=ReviewStatus.PROPOSED,
+                effective_values={},
+                original_values={},
+                evidence_excerpt=UNVERIFIED_EXCERPT,
+                match_type="unverified",
+                grounded=grounded,
+                source_revision=1,
+                revision_version=1,
+                created_at=NOW,
+                updated_at=NOW,
+            )
+
+        assert _is_grounding_gate_passing(_state(True))
+        assert not _is_grounding_gate_passing(_state(False))
+        # A legacy record — verdict unknown, recorded as False — fails too.
+        legacy = _state(False).model_copy(
+            update={"legacy": True, "match_type": "legacy"}
+        )
+        assert not _is_grounding_gate_passing(legacy)
+
+    def test_an_ungrounded_fact_is_never_emitted_even_after_a_human_decision(self):
         stack = _stack()
         adapter = stack.adapter(ORG_A, policy_name="confirmed_and_proposed")
 
-        before = _by_type(adapter.build_evidence_items(MEETING))["risk"]
-        assert before.metadata["grounded"] is False
-        assert before.metadata["match_type"] == "unverified"
-        assert before.metadata["match_score"] is None
-        assert before.metadata["speaker"] is None
-        assert before.metadata["evidence_start"] is None
-        assert before.metadata["evidence_end"] is None
-        assert before.metadata["transcript_verified"] is False
-        # Not yet human-reviewed: it is an AI-proposed assertion.
-        assert before.metadata["provenance"] == PROVENANCE_AI_PROPOSED
+        emitted = {
+            item.metadata["fact_type"]
+            for item in adapter.build_evidence_items(MEETING)
+        }
+        assert emitted == {"issue", "task", "decision"}
 
         fact_ids = _effective_fact_ids(stack)
         stack.review_service(ORG_A).confirm(fact_ids["risk"], "reviewer-1")
-        after = _by_type(adapter.build_evidence_items(MEETING))["risk"]
-        # Reviewed, but the transcript verdict is untouched by the decision.
-        assert after.metadata["review_status"] == ReviewStatus.CONFIRMED.value
-        assert after.metadata["provenance"] == PROVENANCE_REVIEWED_FACT
-        assert after.metadata["grounded"] is False
-        assert after.metadata["transcript_verified"] is False
-        assert after.metadata["match_type"] == "unverified"
 
-    def test_legacy_facts_remain_distinguishable_without_invented_provenance(self):
-        from app.models.review import ReviewAction, ReviewRevision, ReviewState
+        after = {
+            item.metadata["fact_type"]
+            for item in adapter.build_evidence_items(MEETING)
+        }
+        # A human decision changes a fact's status, never its grounding
+        # verdict: the confirmed risk stays out of the emitted set.
+        assert after == {"issue", "task", "decision"}
+        state = stack.reviews.get_state(fact_ids["risk"])
+        assert state.status == ReviewStatus.CONFIRMED
+        assert state.grounded is False
+        assert state.match_type == "unverified"
+
+    def test_a_legacy_fact_is_excluded_from_intelligence_output_and_stays_reviewable(
+        self,
+    ):
+        from app.models.review import ReviewAction, ReviewRevision
 
         stack = _stack(with_meeting=False)
         stack.meetings.save(_meeting(ORG_A, MEETING))
@@ -407,16 +443,25 @@ class TestPolicyAndGrounding:
         )
 
         adapter = stack.adapter(ORG_A, policy_name="confirmed_and_proposed")
-        item = _by_type(adapter.build_evidence_items(MEETING))["issue"]
+        emitted = {
+            item.metadata["fact_type"]
+            for item in adapter.build_evidence_items(MEETING)
+        }
 
-        assert item.metadata["legacy"] is True
-        assert item.metadata["grounded"] is False
-        assert item.metadata["match_type"] == "legacy"
-        assert item.metadata["transcript_verified"] is False
-        # No human decision exists, so no reviewer provenance is invented.
-        assert item.metadata["reviewer_user_id"] is None
-        assert item.metadata["reviewed_at"] is None
-        assert item.metadata["provenance"] == PROVENANCE_AI_PROPOSED
+        # The legacy row replaces the machine's derived proposal for the
+        # issue fact, and its grounding verdict is unknown (False): it is
+        # excluded from intelligence output.
+        assert emitted == {"task", "decision"}
+
+        # It remains durable review state, untouched by the adapter call:
+        # legible in the review workspace, never part of intelligence.
+        state = stack.reviews.get_state(legacy_id)
+        assert state is not None
+        assert state.legacy is True
+        assert state.status == ReviewStatus.PROPOSED
+        assert state.grounded is False
+        assert state.reviewer_user_id is None
+        assert state.reviewed_at is None
 
 
 # ---------------------------------------------------------------------------
@@ -493,7 +538,8 @@ class TestIdentityAndIsolation:
         # The extraction belongs to org A; org B's scoped view must not see it.
         assert adapter_b.build_evidence_items(MEETING) == []
         items = adapter_a.build_evidence_items(MEETING)
-        assert len(items) == 4
+        assert len(items) == 3
+        assert {item.metadata["organisation_id"] for item in items} == {ORG_A}
         assert {item.metadata["organisation_id"] for item in items} == {ORG_A}
 
     def test_a_foreign_organisation_s_meeting_is_invisible(self):
@@ -505,7 +551,7 @@ class TestIdentityAndIsolation:
         adapter_b = stack.adapter(ORG_B, policy_name="confirmed_and_proposed")
 
         assert adapter_a.build_evidence_items("m-foreign") == []
-        assert len(adapter_b.build_evidence_items("m-foreign")) == 4
+        assert len(adapter_b.build_evidence_items("m-foreign")) == 3
 
 
 # ---------------------------------------------------------------------------
@@ -551,7 +597,12 @@ class TestFirstCallIsReadOnly:
 
         # -- first invocation against a meeting nobody has reviewed ---------
         first = adapter.build_evidence_items(MEETING)
-        assert len(first) == 4
+        assert len(first) == 3
+        assert {item.metadata["fact_type"] for item in first} == {
+            "issue",
+            "task",
+            "decision",
+        }
         # Every fact is still the machine's proposal, carried as an assert-
         # ion with AI provenance; no human decision was invented for it.
         assert {i.metadata["provenance"] for i in first} == {PROVENANCE_AI_PROPOSED}
@@ -571,7 +622,11 @@ class TestFirstCallIsReadOnly:
         # -- the deliberate Stage 51 path materialises exactly once ---------
         fact_ids = {s.fact_type: s.fact_id for s in service.ensure_states(MEETING)}
         assert len(fact_ids) == 4
-        assert {item.metadata["fact_id"] for item in first} == set(fact_ids.values())
+        # The materialisation is the review workspace's queue: all four
+        # facts.  The adapter's projection is the grounded subset.
+        assert {item.metadata["fact_id"] for item in first} == set(
+            fact_ids.values()
+        ) - {fact_ids["risk"]}
         rows = stack.reviews.list_states(limit=1000)
         assert len(rows) == 4
         for row in rows:
@@ -685,7 +740,7 @@ class TestEmptyInputAndSideEffects:
         adapter = stack.adapter(ORG_A, policy_name="confirmed_and_proposed")
 
         items = adapter.build_evidence_items(MEETING)
-        assert len(items) == 4
+        assert len(items) == 3
         issue = _by_type(items)["issue"]
         assert issue.timestamp is None
         assert issue.source_reference == "Reviewed fact"
@@ -737,7 +792,7 @@ class TestEmptyInputAndSideEffects:
         adapter = stack.adapter(ORG_A, policy_name="confirmed_and_proposed")
 
         items = adapter.build_evidence_items(MEETING)
-        assert len(items) == 4
+        assert len(items) == 3
         # The adapter itself materialised nothing; the reviewer-facing
         # Stage 51 path below is the deliberate write for the history probe.
         assert stack.reviews.list_states(organisation_id=ORG_A, limit=1000) == []
@@ -761,7 +816,7 @@ class TestEmptyInputAndSideEffects:
         SemanticIndexingService(embedding, semantic_repo)
 
         items = adapter.build_evidence_items(MEETING)
-        assert len(items) == 4
+        assert len(items) == 3
         assert semantic_repo.count() == 0
         assert embedding.embed_calls == []
 

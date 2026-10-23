@@ -118,7 +118,30 @@ class ReviewListResponse(BaseModel):
     offset: int = Field(..., ge=0, description="Facts skipped before the page.")
 
 
-class ReviewConfirmRequest(BaseModel):
+class ReviewConcurrencyMixin(BaseModel):
+    """The reviewed version a client must have read before deciding.
+
+    The browser renders ``revision_version`` with every fact, so every
+    decision request carries the version it was shown.  The service refuses
+    a request whose expected version no longer matches the durable fact
+    (HTTP 409) *before* applying the decision, so a stale client can never
+    overwrite newer values — the repository-level compare-and-write stays
+    as the second guard against a race after that comparison.
+    """
+
+    expected_revision_version: int = Field(
+        ...,
+        ge=1,
+        description=(
+            "The revision version the client saw (the fact's "
+            "revision_version) when it loaded the fact.  The decision is "
+            "refused with 409 when the fact's current version differs; "
+            "refetch the fact and decide again on its current state."
+        ),
+    )
+
+
+class ReviewConfirmRequest(ReviewConcurrencyMixin):
     """Request body for confirming a fact."""
 
     reason: Optional[str] = Field(
@@ -126,7 +149,7 @@ class ReviewConfirmRequest(BaseModel):
     )
 
 
-class ReviewRejectRequest(BaseModel):
+class ReviewRejectRequest(ReviewConcurrencyMixin):
     """Request body for rejecting a fact."""
 
     reason: Optional[str] = Field(
@@ -134,7 +157,7 @@ class ReviewRejectRequest(BaseModel):
     )
 
 
-class ReviewEditRequest(BaseModel):
+class ReviewEditRequest(ReviewConcurrencyMixin):
     """Request body for correcting a fact's structured fields.
 
     Only the fields the fact type supports may be supplied.  Evidence and
@@ -161,10 +184,24 @@ class ReviewEditRequest(BaseModel):
 
 
 class ReviewBulkConfirmRequest(BaseModel):
-    """Request body for bulk confirmation."""
+    """Request body for bulk confirmation.
+
+    Concurrency is per selected fact: every requested fact id carries the
+    revision version its queue row showed.  A fact whose current version
+    differs is explicitly reported as skipped, never silently confirmed.
+    """
 
     fact_ids: list[str] = Field(
         ..., min_length=1, description="The facts to confirm."
+    )
+    expected_versions: dict[str, int] = Field(
+        ...,
+        description=(
+            "The revision version each requested fact showed the reviewer, "
+            "by fact id.  A requested id without an entry is skipped "
+            "explicitly; an entry that no longer matches the fact's current "
+            "version is skipped as a stale write."
+        ),
     )
     reason: Optional[str] = Field(
         default=None, max_length=500, description="Optional reviewer reason."
@@ -198,7 +235,10 @@ class ReviewSyncRequest(BaseModel):
 
     Additive endpoint (Stage 53B).  With no meeting id the whole
     organisation is reconciled, bounded by ``limit`` — never an unbounded
-    per-request rebuild, and never a re-extraction.
+    per-request rebuild, and never a re-extraction.  An organisation-wide
+    pass is progressive: the response carries ``next_cursor`` and the
+    caller passes it back to advance past the meetings already
+    reconciled, without revisiting them.
     """
 
     meeting_id: Optional[str] = Field(
@@ -210,13 +250,39 @@ class ReviewSyncRequest(BaseModel):
         le=1000,
         description="Maximum number of meetings to reconcile.",
     )
+    cursor: Optional[str] = Field(
+        default=None,
+        description=(
+            "Opaque continuation token from a previous response's "
+            "next_cursor.  Paging follows the meetings' deterministic "
+            "(meeting_date, meeting_id) order; an unrecognised token is "
+            "refused with 400.  Omit to start from the newest meeting."
+        ),
+    )
 
 
 class ReviewSyncMeetingResult(BaseModel):
     """The reconciliation outcome for one meeting."""
 
     meeting_id: str = Field(..., description="The meeting that was reconciled.")
-    indexed: int = Field(..., ge=0, description="Facts written to the index.")
+    indexed: int = Field(
+        ...,
+        ge=0,
+        description=(
+            "Index writes for this meeting: records inserted or updated "
+            "(a re-embedded record, or a revision-advance write).  "
+            "Unchanged records are counted in unchanged and are not writes."
+        ),
+    )
+    inserted: int = Field(
+        ..., ge=0, description="Records newly written to the index."
+    )
+    updated: int = Field(
+        ..., ge=0, description="Records re-embedded or advanced in place."
+    )
+    unchanged: int = Field(
+        ..., ge=0, description="Records reused without any write."
+    )
     removed: int = Field(
         ..., ge=0, description="Index records removed for ineligible facts."
     )
@@ -234,11 +300,35 @@ class ReviewSyncResponse(BaseModel):
         ),
     )
     meetings: int = Field(..., ge=0, description="Meetings reconciled.")
-    indexed: int = Field(..., ge=0, description="Facts written to the index.")
+    indexed: int = Field(
+        ...,
+        ge=0,
+        description=(
+            "Index writes: records inserted or updated.  A no-op pass "
+            "reports 0 here — unchanged records are counted in unchanged."
+        ),
+    )
+    inserted: int = Field(
+        ..., ge=0, description="Records newly written to the index."
+    )
+    updated: int = Field(
+        ..., ge=0, description="Records re-embedded or advanced in place."
+    )
+    unchanged: int = Field(
+        ..., ge=0, description="Records reused without any write."
+    )
     removed: int = Field(
         ..., ge=0, description="Index records removed for ineligible facts."
     )
     failed: int = Field(..., ge=0, description="Facts that could not be indexed.")
     details: list[ReviewSyncMeetingResult] = Field(
         default_factory=list, description="Per-meeting outcome."
+    )
+    next_cursor: Optional[str] = Field(
+        default=None,
+        description=(
+            "Opaque continuation token to reconcile the next older page of "
+            "meetings (organisation-wide passes only).  Absent when every "
+            "remaining meeting has been reconciled."
+        ),
     )

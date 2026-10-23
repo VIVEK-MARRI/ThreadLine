@@ -73,8 +73,13 @@ function useReviewInvalidation(): (meetingId?: string) => void {
 
 export function useConfirmFact(meetingId: string) {
   const invalidate = useReviewInvalidation();
-  return useMutation<ReviewActionResponse, unknown, { factId: string; reason?: string | null }>({
-    mutationFn: ({ factId, reason }) => reviewsApi.confirm(factId, reason),
+  return useMutation<
+    ReviewActionResponse,
+    unknown,
+    { factId: string; expectedVersion: number; reason?: string | null }
+  >({
+    mutationFn: ({ factId, expectedVersion, reason }) =>
+      reviewsApi.confirm(factId, expectedVersion, reason),
     onSuccess: () => invalidate(meetingId),
     onError: () => invalidate(meetingId),
   });
@@ -82,8 +87,13 @@ export function useConfirmFact(meetingId: string) {
 
 export function useRejectFact(meetingId: string) {
   const invalidate = useReviewInvalidation();
-  return useMutation<ReviewActionResponse, unknown, { factId: string; reason?: string | null }>({
-    mutationFn: ({ factId, reason }) => reviewsApi.reject(factId, reason),
+  return useMutation<
+    ReviewActionResponse,
+    unknown,
+    { factId: string; expectedVersion: number; reason?: string | null }
+  >({
+    mutationFn: ({ factId, expectedVersion, reason }) =>
+      reviewsApi.reject(factId, expectedVersion, reason),
     onSuccess: () => invalidate(meetingId),
     onError: () => invalidate(meetingId),
   });
@@ -94,9 +104,10 @@ export function useEditFact(meetingId: string) {
   return useMutation<
     ReviewActionResponse,
     unknown,
-    { factId: string; patch: ReviewEditPatch }
+    { factId: string; expectedVersion: number; patch: ReviewEditPatch }
   >({
-    mutationFn: ({ factId, patch }) => reviewsApi.edit(factId, patch),
+    mutationFn: ({ factId, expectedVersion, patch }) =>
+      reviewsApi.edit(factId, expectedVersion, patch),
     onSuccess: () => invalidate(meetingId),
     onError: () => invalidate(meetingId),
   });
@@ -107,9 +118,10 @@ export function useBulkConfirm(meetingId: string) {
   return useMutation<
     import("../../types/review").ReviewBulkConfirmResponse,
     unknown,
-    { factIds: string[]; reason?: string | null }
+    { expectedVersions: Record<string, number>; reason?: string | null }
   >({
-    mutationFn: ({ factIds, reason }) => reviewsApi.bulkConfirm(meetingId, factIds, reason),
+    mutationFn: ({ expectedVersions, reason }) =>
+      reviewsApi.bulkConfirm(meetingId, expectedVersions, reason),
     onSuccess: () => invalidate(meetingId),
     onError: () => invalidate(meetingId),
   });

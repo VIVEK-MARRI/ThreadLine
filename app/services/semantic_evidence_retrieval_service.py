@@ -56,6 +56,36 @@ def _reviewed_fact_provenance_suffix(item: EvidenceItem) -> str:
     )
 
 
+def _reviewed_fact_structured_suffix(item: EvidenceItem) -> str:
+    """The effective structured values a reviewed fact's representation carries.
+
+    Stage 53B audit follow-up: the description/excerpt alone made a
+    corrected owner, deadline or severity invisible to both the embedding
+    and the change detection — an edit that changed only those fields left
+    the representation fingerprint (and therefore the stored embedding)
+    untouched.  This suffix appends the *effective* (human) value of every
+    structured field the fact type actually carries, explicitly labelled,
+    so such an edit changes the fingerprint and the record is re-embedded.
+
+    ``effective_values`` carries exactly the fields of the fact's type, so
+    a field the type does not have is never mentioned; an explicitly
+    cleared value is reported deterministically as ``(none)``.  These are
+    corrected assertion values, not transcript text.
+    """
+    values = (item.metadata or {}).get("effective_values") or {}
+    parts: list[str] = []
+    for field_name in ("owner", "deadline", "severity"):
+        if field_name not in values:
+            continue
+        value = values.get(field_name)
+        if isinstance(value, str) and value.strip():
+            rendered = value.strip()
+        else:
+            rendered = "(none)"
+        parts.append(f"{field_name}={rendered}")
+    return " | ".join(parts)
+
+
 def _resolve_via(record_resolver, record):
     """Resolve one record through a dedicated resolver, failing closed.
 
@@ -348,7 +378,59 @@ class SemanticEvidenceRetrievalService:
             ):
                 continue
             matches.append(SemanticEvidenceMatch(record.evidence_id, score, evidence))
-        return sorted(matches, key=lambda item: (-item.semantic_similarity_score, item.evidence_id))[:top_k]
+        # Stage 53B audit follow-up — the candidate rule the priority
+        # sorters rely on.  Both rankers order reviewed facts last
+        # (type_priority 99), but that sorter only sees the candidates that
+        # survive *this* top-k truncation: a reviewed fact with a higher
+        # similarity could otherwise consume a slot an observation would
+        # have filled, and the observation would be gone before the
+        # "never displaces" rule could apply.  The rule is therefore
+        # enforced here, at selection time: every matched observation
+        # candidate is selected before any reviewed fact, both groups in
+        # similarity order, capped at top-k.  Observation-only corpora
+        # (the feature flag off) contain no reviewed facts, so their
+        # selection is byte-identical to ranking candidates by similarity.
+        return self._select_candidates(matches, top_k)
+
+    @staticmethod
+    def _select_candidates(
+        matches: list[SemanticEvidenceMatch],
+        top_k: int,
+    ) -> list[SemanticEvidenceMatch]:
+        """Select candidates: observation evidence before reviewed facts.
+
+        Deterministic: within each group, similarity descending with
+        evidence_id as the tie-break — exactly the order a single-type
+        corpus is ranked in today.  With no reviewed-fact candidates this
+        is the historical behaviour unchanged; with them, a reviewed fact
+        can only ever take the slots the observation candidates leave free.
+        """
+        observations = sorted(
+            (
+                match
+                for match in matches
+                if match.evidence.evidence_type != EvidenceType.REVIEWED_FACT
+            ),
+            key=lambda match: (
+                -match.semantic_similarity_score,
+                match.evidence_id,
+            ),
+        )
+        reviewed = sorted(
+            (
+                match
+                for match in matches
+                if match.evidence.evidence_type == EvidenceType.REVIEWED_FACT
+            ),
+            key=lambda match: (
+                -match.semantic_similarity_score,
+                match.evidence_id,
+            ),
+        )
+        selected = observations[:top_k]
+        if len(selected) < top_k:
+            selected += reviewed[: top_k - len(selected)]
+        return selected
 
     @staticmethod
     def _is_current_record(record, evidence, current_revision_lookup) -> bool:
@@ -379,9 +461,10 @@ class SemanticEvidenceRetrievalService:
 
         For ``REVIEWED_FACT`` items (Stage 53B) a provenance suffix is
         appended, so the *representation itself* carries the review status,
-        the provenance marker and the grounding verdict::
+        the provenance marker and the grounding verdict, followed by the
+        effective structured fields (Stage 53B audit follow-up)::
 
-            TYPE | ENTITY | SUMMARY | SOURCE_TEXT | review_status=... | provenance=... | grounded=...
+            TYPE | ENTITY | SUMMARY | SOURCE_TEXT | review_status=... | provenance=... | grounding=... | owner=... | deadline=... | severity=...
 
         Why: the index detects change by hashing this string, and a review
         decision (proposed -> confirmed -> rejected) does not change the
@@ -390,7 +473,10 @@ class SemanticEvidenceRetrievalService:
         and the corpus would keep serving a record whose provenance no
         longer exists.  With it, a decision changes the fingerprint and the
         existing change-detection mechanism re-embeds exactly the affected
-        record.
+        record.  The structured suffix extends the same mechanism to
+        owner/deadline/severity corrections: a human edit of only those
+        fields also changes the fingerprint, even when the description and
+        the review status stay unchanged.
 
         The observation-derived format is **unchanged**: an existing
         observation record keeps its hash, so no observation is re-embedded
@@ -421,6 +507,15 @@ class SemanticEvidenceRetrievalService:
 
         if item.evidence_type == EvidenceType.REVIEWED_FACT:
             parts.append(_reviewed_fact_provenance_suffix(item))
+            structured = _reviewed_fact_structured_suffix(item)
+            if structured:
+                # The effective owner/deadline/severity, labelled: an edit
+                # of only these fields changes the representation (and
+                # therefore the fingerprint) even when the description and
+                # the review status are unchanged.  Observation items never
+                # reach this branch, so their representation stays
+                # byte-identical.
+                parts.append(structured)
 
         # Join with ' | ' separator
         representation = " | ".join(parts)

@@ -214,6 +214,19 @@ def _fact_ids(client: TestClient, headers: dict[str, str], meeting_id: str = "m-
     return {fact["fact_type"]: fact["fact_id"] for fact in response.json()["facts"]}
 
 
+def _fact_detail(client: TestClient, headers: dict[str, str], fact_id: str) -> dict:
+    response = client.get(
+        f"/api/v1/reviews/facts/{fact_id}", headers=headers
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _fact_version(client: TestClient, headers: dict[str, str], fact_id: str) -> int:
+    """The revision version the fact currently shows to a reviewer."""
+    return _fact_detail(client, headers, fact_id)["revision_version"]
+
+
 # ---------------------------------------------------------------------------
 # 1. Data model and revision history
 # ---------------------------------------------------------------------------
@@ -254,9 +267,13 @@ class TestReviewDataAndHistory:
 
     def test_confirming_records_reviewer_timestamp_and_revision(self, client, organisation):
         fact_id = _fact_ids(client, organisation["headers"])["issue"]
+        version = _fact_version(client, organisation["headers"], fact_id)
         response = client.post(
             f"/api/v1/reviews/facts/{fact_id}/confirm",
-            json={"reason": "checked against the transcript"},
+            json={
+                "expected_revision_version": version,
+                "reason": "checked against the transcript",
+            },
             headers=organisation["headers"],
         )
         assert response.status_code == 200, response.text
@@ -265,14 +282,18 @@ class TestReviewDataAndHistory:
         assert fact["reviewer_user_id"] == organisation["user_id"]
         assert fact["reviewed_at"] is not None
         assert fact["reason"] == "checked against the transcript"
-        assert fact["revision_version"] == 2
+        assert fact["revision_version"] == version + 1
         assert response.json()["revision"]["action"] == "confirmed"
 
     def test_rejecting_records_the_decision_and_reason(self, client, organisation):
         fact_id = _fact_ids(client, organisation["headers"])["decision"]
+        version = _fact_version(client, organisation["headers"], fact_id)
         response = client.post(
             f"/api/v1/reviews/facts/{fact_id}/reject",
-            json={"reason": "this was never decided"},
+            json={
+                "expected_revision_version": version,
+                "reason": "this was never decided",
+            },
             headers=organisation["headers"],
         )
         assert response.status_code == 200, response.text
@@ -282,10 +303,14 @@ class TestReviewDataAndHistory:
 
     def test_editing_creates_a_new_immutable_revision(self, client, organisation):
         fact_id = _fact_ids(client, organisation["headers"])["task"]
+        version = _fact_version(client, organisation["headers"], fact_id)
         response = client.post(
             f"/api/v1/reviews/facts/{fact_id}/edit",
-            json={"description": "Chase the vendor for credentials.",
-                  "owner": "Nadia"},
+            json={
+                "expected_revision_version": version,
+                "description": "Chase the vendor for credentials.",
+                "owner": "Nadia",
+            },
             headers=organisation["headers"],
         )
         assert response.status_code == 200, response.text
@@ -310,11 +335,16 @@ class TestReviewDataAndHistory:
 
         before = _extraction_repository.get_by_meeting_id("m-review-1")
         fact_id = _fact_ids(client, organisation["headers"])["issue"]
-        client.post(
+        version = _fact_version(client, organisation["headers"], fact_id)
+        response = client.post(
             f"/api/v1/reviews/facts/{fact_id}/edit",
-            json={"description": "Corrected description."},
+            json={
+                "expected_revision_version": version,
+                "description": "Corrected description.",
+            },
             headers=organisation["headers"],
         )
+        assert response.status_code == 200, response.text
         after = _extraction_repository.get_by_meeting_id("m-review-1")
         assert after.issues[0].description == before.issues[0].description
         assert after.issues[0].evidence.source_text == before.issues[0].evidence.source_text
@@ -333,7 +363,7 @@ class TestReviewDataAndHistory:
         ):
             response = client.post(
                 f"/api/v1/reviews/facts/{fact_id}/edit",
-                json={field: value},
+                json={"expected_revision_version": 1, field: value},
                 headers=organisation["headers"],
             )
             # The request schema forbids unknown fields, so every attempt to
@@ -354,7 +384,7 @@ class TestReviewDataAndHistory:
         fact_id = _fact_ids(client, organisation["headers"])["issue"]
         unknown = client.post(
             f"/api/v1/reviews/facts/{fact_id}/edit",
-            json={"unknown_field": "x"},
+            json={"expected_revision_version": 1, "unknown_field": "x"},
             headers=organisation["headers"],
         )
         assert unknown.status_code == 422
@@ -363,7 +393,7 @@ class TestReviewDataAndHistory:
         fact_id = _fact_ids(client, organisation["headers"])["issue"]
         response = client.post(
             f"/api/v1/reviews/facts/{fact_id}/edit",
-            json={"description": 12345},
+            json={"expected_revision_version": 1, "description": 12345},
             headers=organisation["headers"],
         )
         assert response.status_code == 422
@@ -381,9 +411,10 @@ class TestReviewDataAndHistory:
 
     def test_a_field_can_be_cleared_with_an_explicit_null(self, client, organisation):
         fact_id = _fact_ids(client, organisation["headers"])["task"]
+        version = _fact_version(client, organisation["headers"], fact_id)
         response = client.post(
             f"/api/v1/reviews/facts/{fact_id}/edit",
-            json={"owner": None},
+            json={"expected_revision_version": version, "owner": None},
             headers=organisation["headers"],
         )
         assert response.status_code == 200, response.text
@@ -393,11 +424,19 @@ class TestReviewDataAndHistory:
         self, client, organisation
     ):
         fact_id = _fact_ids(client, organisation["headers"])["issue"]
-        client.post(
-            f"/api/v1/reviews/facts/{fact_id}/confirm", json={}, headers=organisation["headers"]
+        version = _fact_version(client, organisation["headers"], fact_id)
+        first = client.post(
+            f"/api/v1/reviews/facts/{fact_id}/confirm",
+            json={"expected_revision_version": version},
+            headers=organisation["headers"],
         )
+        assert first.status_code == 200, first.text
+        # The idempotent repeat sends the version the reviewer now sees —
+        # the post-confirmation one.  A stale version is refused instead.
         second = client.post(
-            f"/api/v1/reviews/facts/{fact_id}/confirm", json={}, headers=organisation["headers"]
+            f"/api/v1/reviews/facts/{fact_id}/confirm",
+            json={"expected_revision_version": version + 1},
+            headers=organisation["headers"],
         )
         assert second.status_code == 200
         detail = client.get(
@@ -405,18 +444,25 @@ class TestReviewDataAndHistory:
         ).json()
         # proposal + one confirmation, not two.
         assert len(detail["history"]) == 2
-        assert detail["revision_version"] == 2
+        assert detail["revision_version"] == version + 1
 
     def test_repeating_a_rejection_does_not_duplicate_revisions(
         self, client, organisation
     ):
         fact_id = _fact_ids(client, organisation["headers"])["issue"]
-        client.post(
-            f"/api/v1/reviews/facts/{fact_id}/reject", json={}, headers=organisation["headers"]
+        version = _fact_version(client, organisation["headers"], fact_id)
+        first = client.post(
+            f"/api/v1/reviews/facts/{fact_id}/reject",
+            json={"expected_revision_version": version},
+            headers=organisation["headers"],
         )
-        client.post(
-            f"/api/v1/reviews/facts/{fact_id}/reject", json={}, headers=organisation["headers"]
+        assert first.status_code == 200, first.text
+        second = client.post(
+            f"/api/v1/reviews/facts/{fact_id}/reject",
+            json={"expected_revision_version": version + 1},
+            headers=organisation["headers"],
         )
+        assert second.status_code == 200
         detail = client.get(
             f"/api/v1/reviews/facts/{fact_id}", headers=organisation["headers"]
         ).json()
@@ -424,13 +470,19 @@ class TestReviewDataAndHistory:
 
     def test_invalid_transition_is_rejected(self, client, organisation):
         fact_id = _fact_ids(client, organisation["headers"])["issue"]
-        client.post(
-            f"/api/v1/reviews/facts/{fact_id}/reject", json={}, headers=organisation["headers"]
+        version = _fact_version(client, organisation["headers"], fact_id)
+        first = client.post(
+            f"/api/v1/reviews/facts/{fact_id}/reject",
+            json={"expected_revision_version": version},
+            headers=organisation["headers"],
         )
+        assert first.status_code == 200, first.text
         # Editing a rejected fact is refused: it must be confirmed first.
+        # The version here is the current one, so the 400 comes from the
+        # transition rule, not from staleness.
         response = client.post(
             f"/api/v1/reviews/facts/{fact_id}/edit",
-            json={"description": "x"},
+            json={"expected_revision_version": version + 1, "description": "x"},
             headers=organisation["headers"],
         )
         assert response.status_code == 400
@@ -496,9 +548,10 @@ class TestReviewPermissionsAndIsolation:
 
     def test_owner_may_review(self, client, organisation):
         fact_id = _fact_ids(client, organisation["headers"])["issue"]
+        version = _fact_version(client, organisation["headers"], fact_id)
         response = client.post(
             f"/api/v1/reviews/facts/{fact_id}/confirm",
-            json={},
+            json={"expected_revision_version": version},
             headers=organisation["headers"],
         )
         assert response.status_code == 200
@@ -510,9 +563,12 @@ class TestReviewPermissionsAndIsolation:
         member_headers = _headers(member_token, organisation["organisation_id"])
         fact_id = _fact_ids(client, organisation["headers"])["issue"]
         for path, payload in (
-            (f"/api/v1/reviews/facts/{fact_id}/confirm", {}),
-            (f"/api/v1/reviews/facts/{fact_id}/reject", {}),
-            (f"/api/v1/reviews/facts/{fact_id}/edit", {"description": "x"}),
+            (f"/api/v1/reviews/facts/{fact_id}/confirm", {"expected_revision_version": 1}),
+            (f"/api/v1/reviews/facts/{fact_id}/reject", {"expected_revision_version": 1}),
+            (
+                f"/api/v1/reviews/facts/{fact_id}/edit",
+                {"expected_revision_version": 1, "description": "x"},
+            ),
         ):
             response = client.post(path, json=payload, headers=member_headers)
             assert response.status_code == 403, (path, response.text)
@@ -526,7 +582,7 @@ class TestReviewPermissionsAndIsolation:
         fact_id = _fact_ids(client, organisation["headers"])["issue"]
         response = client.post(
             "/api/v1/reviews/meetings/m-review-1/confirm",
-            json={"fact_ids": [fact_id]},
+            json={"fact_ids": [fact_id], "expected_versions": {fact_id: 1}},
             headers=member_headers,
         )
         assert response.status_code == 403
@@ -566,7 +622,7 @@ class TestReviewPermissionsAndIsolation:
             other_headers = _headers(organisation["token"], other_id)
             response = client.post(
                 f"/api/v1/reviews/facts/{fact_id}/confirm",
-                json={},
+                json={"expected_revision_version": 1},
                 headers=other_headers,
             )
             assert response.status_code == 404
@@ -582,7 +638,7 @@ class TestReviewPermissionsAndIsolation:
             other_headers = _headers(organisation["token"], other_id)
             response = client.post(
                 "/api/v1/reviews/meetings/m-review-1/confirm",
-                json={"fact_ids": [fact_id]},
+                json={"fact_ids": [fact_id], "expected_versions": {fact_id: 1}},
                 headers=other_headers,
             )
             assert response.status_code == 200
@@ -627,9 +683,10 @@ class TestInclusionPolicy:
         from app.services.effective_facts_service import EffectiveFactsService
 
         fact_id = _fact_ids(client, organisation["headers"])["issue"]
+        version = _fact_version(client, organisation["headers"], fact_id)
         client.post(
             f"/api/v1/reviews/facts/{fact_id}/reject",
-            json={},
+            json={"expected_revision_version": version},
             headers=organisation["headers"],
         )
         for policy_name in ("confirmed_and_proposed", "confirmed_only"):
@@ -660,9 +717,13 @@ class TestInclusionPolicy:
         from app.services.effective_facts_service import EffectiveFactsService
 
         fact_id = _fact_ids(client, organisation["headers"])["issue"]
+        version = _fact_version(client, organisation["headers"], fact_id)
         client.post(
             f"/api/v1/reviews/facts/{fact_id}/edit",
-            json={"description": "Corrected."},
+            json={
+                "expected_revision_version": version,
+                "description": "Corrected.",
+            },
             headers=organisation["headers"],
         )
         service = EffectiveFactsService(
@@ -673,9 +734,10 @@ class TestInclusionPolicy:
 
     def test_review_cannot_make_ungrounded_evidence_trusted(self, client, organisation):
         fact_id = _fact_ids(client, organisation["headers"])["risk"]
+        version = _fact_version(client, organisation["headers"], fact_id)
         client.post(
             f"/api/v1/reviews/facts/{fact_id}/confirm",
-            json={},
+            json={"expected_revision_version": version},
             headers=organisation["headers"],
         )
         detail = client.get(
@@ -715,9 +777,17 @@ def _service_for(organisation) -> object:
 class TestReviewApi:
     def test_bulk_confirm_reports_affected_and_skipped(self, client, organisation):
         facts = _fact_ids(client, organisation["headers"])
+        issue_version = _fact_version(client, organisation["headers"], facts["issue"])
+        task_version = _fact_version(client, organisation["headers"], facts["task"])
         response = client.post(
             "/api/v1/reviews/meetings/m-review-1/confirm",
-            json={"fact_ids": [facts["issue"], facts["task"], "not-a-fact"]},
+            json={
+                "fact_ids": [facts["issue"], facts["task"], "not-a-fact"],
+                "expected_versions": {
+                    facts["issue"]: issue_version,
+                    facts["task"]: task_version,
+                },
+            },
             headers=organisation["headers"],
         )
         assert response.status_code == 200, response.text
@@ -728,20 +798,47 @@ class TestReviewApi:
 
     def test_bulk_confirm_is_idempotent_for_confirmed_facts(self, client, organisation):
         facts = _fact_ids(client, organisation["headers"])
-        payload = {"fact_ids": [facts["issue"]]}
+        issue_version = _fact_version(client, organisation["headers"], facts["issue"])
+        payload = lambda version: {
+            "fact_ids": [facts["issue"]],
+            "expected_versions": {facts["issue"]: version},
+        }
         first = client.post(
             "/api/v1/reviews/meetings/m-review-1/confirm",
-            json=payload,
+            json=payload(issue_version),
             headers=organisation["headers"],
         )
+        # The repeat uses the version the reviewer now sees; the stale one
+        # is covered by the concurrency tests.
         second = client.post(
             "/api/v1/reviews/meetings/m-review-1/confirm",
-            json=payload,
+            json=payload(issue_version + 1),
             headers=organisation["headers"],
         )
         assert first.json()["affected"] == 1
         assert second.json()["affected"] == 0
         assert second.json()["skipped"][0]["reason"] == "already confirmed"
+
+    def test_a_fact_without_a_supplied_version_is_skipped_not_confirmed(
+        self, client, organisation
+    ):
+        facts = _fact_ids(client, organisation["headers"])
+        issue_version = _fact_version(client, organisation["headers"], facts["issue"])
+        response = client.post(
+            "/api/v1/reviews/meetings/m-review-1/confirm",
+            json={
+                "fact_ids": [facts["task"]],
+                "expected_versions": {facts["issue"]: issue_version},
+            },
+            headers=organisation["headers"],
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["affected"] == 0
+        assert body["skipped"][0]["fact_id"] == facts["task"]
+        assert "no expected revision version" in body["skipped"][0]["reason"]
+        detail = _fact_detail(client, organisation["headers"], facts["task"])
+        assert detail["status"] == ReviewStatus.PROPOSED.value
 
     def test_listing_supports_filtering_and_pagination(self, client, organisation):
         response = client.get(
@@ -777,3 +874,176 @@ class TestReviewApi:
             "revision_version",
         ):
             assert key in detail, key
+
+
+class TestClientVersionConcurrency:
+    """Finding 1: two clients read the same version; one commits; the
+    other must be refused, never silently merged."""
+
+    def _confirm(self, client, headers, fact_id, expected):
+        return client.post(
+            f"/api/v1/reviews/facts/{fact_id}/confirm",
+            json={"expected_revision_version": expected},
+            headers=headers,
+        )
+
+    def test_a_stale_confirmation_cannot_reverse_a_newer_rejection(
+        self, client, organisation
+    ):
+        headers = organisation["headers"]
+        fact_id = _fact_ids(client, headers)["task"]
+        stale_version = _fact_version(client, headers, fact_id)
+
+        rejected = client.post(
+            f"/api/v1/reviews/facts/{fact_id}/reject",
+            json={"expected_revision_version": stale_version},
+            headers=headers,
+        )
+        assert rejected.status_code == 200, rejected.text
+
+        stale = self._confirm(client, headers, fact_id, stale_version)
+        assert stale.status_code == 409, stale.text
+        body = stale.json()
+        assert "stale" in body["detail"].lower()
+
+        detail = _fact_detail(client, headers, fact_id)
+        assert detail["status"] == ReviewStatus.REJECTED.value
+        assert detail["revision_version"] == stale_version + 1
+
+    def test_a_stale_confirmation_cannot_double_commit_the_same_decision(
+        self, client, organisation
+    ):
+        headers = organisation["headers"]
+        fact_id = _fact_ids(client, headers)["task"]
+        stale_version = _fact_version(client, headers, fact_id)
+
+        first = self._confirm(client, headers, fact_id, stale_version)
+        assert first.status_code == 200, first.text
+
+        stale = self._confirm(client, headers, fact_id, stale_version)
+        assert stale.status_code == 409, stale.text
+        detail = _fact_detail(client, headers, fact_id)
+        assert detail["status"] == ReviewStatus.CONFIRMED.value
+        assert detail["revision_version"] == stale_version + 1
+
+    def test_a_stale_edit_cannot_overwrite_newer_corrected_values(
+        self, client, organisation
+    ):
+        headers = organisation["headers"]
+        fact_id = _fact_ids(client, headers)["task"]
+        stale_version = _fact_version(client, headers, fact_id)
+
+        first = client.post(
+            f"/api/v1/reviews/facts/{fact_id}/edit",
+            json={
+                "expected_revision_version": stale_version,
+                "description": "Vendor migration done.",
+                "owner": "Nadia",
+            },
+            headers=headers,
+        )
+        assert first.status_code == 200, first.text
+
+        stale = client.post(
+            f"/api/v1/reviews/facts/{fact_id}/edit",
+            json={
+                "expected_revision_version": stale_version,
+                "description": "Old machine suggestion.",
+                "owner": "Ravi",
+            },
+            headers=headers,
+        )
+        assert stale.status_code == 409, stale.text
+
+        detail = _fact_detail(client, headers, fact_id)
+        assert detail["values"]["description"] == "Vendor migration done."
+        assert detail["values"]["owner"] == "Nadia"
+        assert detail["revision_version"] == stale_version + 1
+
+    def test_a_stale_rejection_cannot_reverse_a_newer_confirmation(
+        self, client, organisation
+    ):
+        headers = organisation["headers"]
+        fact_id = _fact_ids(client, headers)["task"]
+        stale_version = _fact_version(client, headers, fact_id)
+
+        confirmed = self._confirm(client, headers, fact_id, stale_version)
+        assert confirmed.status_code == 200, confirmed.text
+
+        stale = client.post(
+            f"/api/v1/reviews/facts/{fact_id}/reject",
+            json={"expected_revision_version": stale_version},
+            headers=headers,
+        )
+        assert stale.status_code == 409, stale.text
+        detail = _fact_detail(client, headers, fact_id)
+        assert detail["status"] == ReviewStatus.CONFIRMED.value
+
+    def _bulk(self, client, headers, fact_ids, expected):
+        return client.post(
+            "/api/v1/reviews/meetings/m-review-1/confirm",
+            json={
+                "fact_ids": list(fact_ids),
+                "expected_versions": dict(expected),
+            },
+            headers=headers,
+        )
+
+    def test_bulk_confirm_skips_a_fact_a_second_client_has_touched(
+        self, client, organisation
+    ):
+        headers = organisation["headers"]
+        facts = _fact_ids(client, headers)
+        task, issue = facts["task"], facts["issue"]
+        stale_versions = {
+            task: _fact_version(client, headers, task),
+            issue: _fact_version(client, headers, issue),
+        }
+
+        rejected = client.post(
+            f"/api/v1/reviews/facts/{issue}/reject",
+            json={"expected_revision_version": stale_versions[issue]},
+            headers=headers,
+        )
+        assert rejected.status_code == 200, rejected.text
+
+        bulk = self._bulk(client, headers, [task, issue], stale_versions)
+        assert bulk.status_code == 200, bulk.text
+        body = bulk.json()
+        assert body["affected"] == 1
+        assert body["fact_ids"] == [task]
+        skips = {skip["fact_id"]: skip["reason"] for skip in body["skipped"]}
+        assert issue in skips
+        assert "stale" in skips[issue].lower()
+
+        detail = _fact_detail(client, headers, issue)
+        assert detail["status"] == ReviewStatus.REJECTED.value
+
+    def test_a_missing_version_is_refused_without_touching_the_fact(
+        self, client, organisation
+    ):
+        headers = organisation["headers"]
+        fact_id = _fact_ids(client, headers)["task"]
+        response = client.post(
+            f"/api/v1/reviews/facts/{fact_id}/confirm", json={}, headers=headers
+        )
+        assert response.status_code == 422, response.text
+        detail = _fact_detail(client, headers, fact_id)
+        assert detail["status"] == ReviewStatus.PROPOSED.value
+        assert detail["revision_version"] == 1
+
+    def test_the_service_refuses_the_same_stale_version_without_the_api(
+        self, client, organisation
+    ):
+        from app.services.review_service import ReviewConflictError
+
+        headers = organisation["headers"]
+        fact_id = _fact_ids(client, headers)["task"]
+        stale_version = _fact_version(client, headers, fact_id)
+
+        service = _service_for(organisation)
+        service.confirm(fact_id, "reviewer-1", expected_revision_version=stale_version)
+        with pytest.raises(ReviewConflictError):
+            service.confirm(
+                fact_id, "reviewer-1", expected_revision_version=stale_version
+            )

@@ -360,6 +360,131 @@ describe("fact review workspace", () => {
     }, WAIT);
   });
 
+  // Finding 1 (Stage 53B audit follow-up): every decision request carries
+  // the revision version the reviewer actually loaded, so a second client's
+  // change cannot be silently overwritten.
+  it("sends the loaded revision version when confirming", async () => {
+    const bodies: string[] = [];
+    const inner = baseStub("ADMIN");
+    const stub: Stub = (method, pathname, init, query) => {
+      if (method === "GET" && pathname === "/api/v1/reviews/facts/fact-1") {
+        return jsonResponse(200, detail({ revision_version: 7 }));
+      }
+      if (method === "POST" && pathname === "/api/v1/reviews/facts/fact-1/confirm") {
+        bodies.push(String(init.body ?? ""));
+        return jsonResponse(200, {
+          fact: fact({ status: "confirmed", revision_version: 8 }),
+          revision: revision({
+            revision_id: "rev-2",
+            sequence: 2,
+            action: "confirmed",
+            resulting_status: "confirmed",
+          }),
+        });
+      }
+      return inner(method, pathname, init, query);
+    };
+    renderReview(stub);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /confirm fact/i })).toBeInTheDocument();
+    }, WAIT);
+    await userEvent.click(screen.getByRole("button", { name: /confirm fact/i }));
+
+    await waitFor(() => {
+      expect(bodies.length).toBe(1);
+    }, WAIT);
+    const payload = JSON.parse(bodies[0]) as Record<string, unknown>;
+    expect(payload.expected_revision_version).toBe(7);
+  });
+
+  it("sends the loaded revision version when rejecting", async () => {
+    const bodies: string[] = [];
+    const inner = baseStub("ADMIN");
+    const stub: Stub = (method, pathname, init, query) => {
+      if (method === "GET" && pathname === "/api/v1/reviews/facts/fact-1") {
+        return jsonResponse(200, detail({ revision_version: 7 }));
+      }
+      if (method === "POST" && pathname === "/api/v1/reviews/facts/fact-1/reject") {
+        bodies.push(String(init.body ?? ""));
+        return jsonResponse(200, {
+          fact: fact({ status: "rejected", revision_version: 8 }),
+          revision: revision({
+            revision_id: "rev-2",
+            sequence: 2,
+            action: "rejected",
+            resulting_status: "rejected",
+          }),
+        });
+      }
+      return inner(method, pathname, init, query);
+    };
+    renderReview(stub);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /reject fact/i })).toBeInTheDocument();
+    }, WAIT);
+    await userEvent.click(screen.getByRole("button", { name: /reject fact/i }));
+    const dialog = screen.getByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Reject fact" }));
+
+    await waitFor(() => {
+      expect(bodies.length).toBe(1);
+    }, WAIT);
+    const payload = JSON.parse(bodies[0]) as Record<string, unknown>;
+    expect(payload.expected_revision_version).toBe(7);
+  });
+
+  it("sends the loaded revision version when correcting values", async () => {
+    const bodies: string[] = [];
+    const inner = baseStub("ADMIN");
+    const stub: Stub = (method, pathname, init, query) => {
+      if (method === "GET" && pathname === "/api/v1/reviews/facts/fact-1") {
+        return jsonResponse(
+          200,
+          detail({
+            revision_version: 7,
+            fact_type: "task",
+            values: { description: "Chase the vendor.", owner: "Ravi", deadline: "Friday" },
+            original_values: { description: "Chase the vendor.", owner: "Ravi", deadline: "Friday" },
+          }),
+        );
+      }
+      if (method === "POST" && pathname === "/api/v1/reviews/facts/fact-1/edit") {
+        bodies.push(String(init.body ?? ""));
+        return jsonResponse(200, {
+          fact: fact({
+            status: "edited",
+            revision_version: 8,
+            values: { description: "Chase the vendor.", owner: null, deadline: "Friday" },
+          }),
+          revision: revision({
+            revision_id: "rev-2",
+            sequence: 2,
+            action: "edited",
+            resulting_status: "edited",
+          }),
+        });
+      }
+      return inner(method, pathname, init, query);
+    };
+    renderReview(stub);
+
+    await waitFor(() => {
+      expect(screen.getByText("Source evidence")).toBeInTheDocument();
+    }, WAIT);
+    await userEvent.click(screen.getByRole("button", { name: /correct values/i }));
+    const owner = await screen.findByLabelText("Owner");
+    await userEvent.clear(owner);
+    await userEvent.click(screen.getByRole("button", { name: /save corrections/i }));
+
+    await waitFor(() => {
+      expect(bodies.length).toBe(1);
+    }, WAIT);
+    const payload = JSON.parse(bodies[0]) as Record<string, unknown>;
+    expect(payload.expected_revision_version).toBe(7);
+  });
+
   it("rejects a fact with a reason", async () => {
     const bodies: string[] = [];
     const inner = baseStub("ADMIN");
@@ -521,9 +646,11 @@ describe("fact review workspace", () => {
   });
 
   it("reports partial bulk confirmation results and skipped reasons", async () => {
+    const bodies: string[] = [];
     const inner = baseStub("ADMIN");
     const stub: Stub = (method, pathname, init, query) => {
       if (method === "POST" && pathname === "/api/v1/reviews/meetings/m-1/confirm") {
+        bodies.push(String(init.body ?? ""));
         return jsonResponse(200, {
           affected: 1,
           fact_ids: ["fact-1"],
@@ -551,6 +678,12 @@ describe("fact review workspace", () => {
     }, WAIT);
     expect(screen.getByText(/1 fact confirmed/)).toBeInTheDocument();
     expect(screen.getByText(/fact-2 \(already confirmed\)/)).toBeInTheDocument();
+    // The bulk request carries the version of every selected fact.
+    await waitFor(() => {
+      expect(bodies.length).toBe(1);
+    }, WAIT);
+    const bulkPayload = JSON.parse(bodies[0]) as Record<string, unknown>;
+    expect(bulkPayload.expected_versions).toEqual({ "fact-1": 1 });
   });
 
   it("refreshes the queue after a successful decision", async () => {

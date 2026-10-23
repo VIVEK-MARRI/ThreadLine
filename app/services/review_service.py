@@ -86,6 +86,34 @@ class FactNotFound(FactReviewError):
     """Alias kept for readability at call sites."""
 
 
+def _assert_expected_version(
+    state: ReviewState, expected_revision_version: Optional[int]
+) -> None:
+    """Refuse a decision that was made against a version nobody read.
+
+    Client-version concurrency (Stage 53B audit follow-up): a client that
+    loads a fact is shown its ``revision_version``; a decision request
+    carries the version it was shown.  When the durable fact has since
+    moved on (another reviewer confirmed, rejected or edited it), the
+    decision is refused *before* the state machine runs — an "already
+    confirmed" idempotent no-op must not swallow a stale write, and a
+    stale confirmation must never reverse a newer rejection.  The
+    repository's compare-and-write (``apply_review`` with the version the
+    service read) remains the second guard against a race after this
+    comparison.  ``None`` opts out explicitly for callers that manage
+    concurrency themselves (service-level use is not the HTTP contract;
+    the API always supplies the version).
+    """
+    if expected_revision_version is None:
+        return
+    if expected_revision_version != state.revision_version:
+        raise ReviewConflictError(
+            f"stale write for fact '{state.fact_id}': the request expected "
+            f"revision version {expected_revision_version} but the fact is "
+            f"at version {state.revision_version}"
+        )
+
+
 # ---------------------------------------------------------------------------
 # Field validation
 # ---------------------------------------------------------------------------
@@ -481,9 +509,21 @@ class FactReviewService:
         fact_id: str,
         reviewer_user_id: Optional[str],
         reason: Optional[str] = None,
+        *,
+        expected_revision_version: Optional[int] = None,
     ) -> ReviewState:
-        """Confirm a fact, or record a rejection reversal."""
-        return self._confirm(fact_id, reviewer_user_id, reason)
+        """Confirm a fact, or record a rejection reversal.
+
+        ``expected_revision_version`` is the version the caller read; when
+        supplied and no longer current, the decision is refused with
+        :class:`ReviewConflictError` and the fact stays untouched.
+        """
+        return self._confirm(
+            fact_id,
+            reviewer_user_id,
+            reason,
+            expected_revision_version=expected_revision_version,
+        )
 
     def _confirm(
         self,
@@ -491,9 +531,14 @@ class FactReviewService:
         reviewer_user_id: Optional[str],
         reason: Optional[str] = None,
         notify: bool = True,
+        *,
+        expected_revision_version: Optional[int] = None,
     ) -> ReviewState:
         """Confirm a fact; ``notify`` controls the post-commit hook."""
         state = self._state_for(fact_id)
+        # The version gate runs before the idempotence shortcut below, so a
+        # stale client can never ride a no-op past a concurrent decision.
+        _assert_expected_version(state, expected_revision_version)
         if state.status == ReviewStatus.CONFIRMED:
             # Idempotent: no duplicate revision, no state change.
             return state
@@ -526,9 +571,18 @@ class FactReviewService:
         fact_id: str,
         reviewer_user_id: Optional[str],
         reason: Optional[str] = None,
+        *,
+        expected_revision_version: Optional[int] = None,
     ) -> ReviewState:
-        """Reject a fact."""
+        """Reject a fact.
+
+        ``expected_revision_version`` is the version the caller read; when
+        supplied and no longer current, the decision is refused with
+        :class:`ReviewConflictError` — a stale confirmation can never
+        reverse a newer rejection this way, and vice versa.
+        """
         state = self._state_for(fact_id)
+        _assert_expected_version(state, expected_revision_version)
         if state.status == ReviewStatus.REJECTED:
             # Idempotent: no duplicate revision, no state change.
             return state
@@ -547,9 +601,18 @@ class FactReviewService:
         reviewer_user_id: Optional[str],
         patch: dict[str, Any],
         reason: Optional[str] = None,
+        *,
+        expected_revision_version: Optional[int] = None,
     ) -> ReviewState:
-        """Correct the permitted structured fields of a fact."""
+        """Correct the permitted structured fields of a fact.
+
+        ``expected_revision_version`` is the version the caller read; when
+        supplied and no longer current, the edit is refused with
+        :class:`ReviewConflictError` so a stale edit can never overwrite a
+        newer owner, deadline or description.
+        """
         state = self._state_for(fact_id)
+        _assert_expected_version(state, expected_revision_version)
         if state.status == ReviewStatus.REJECTED:
             raise InvalidReviewTransitionError(
                 "cannot edit a rejected fact; confirm it first"
@@ -586,12 +649,22 @@ class FactReviewService:
         fact_ids: list[str],
         reviewer_user_id: Optional[str],
         reason: Optional[str] = None,
+        *,
+        expected_versions: Optional[dict[str, int]] = None,
     ) -> BulkReviewResult:
         """Confirm a set of facts.
 
         Every identifier must exist and be eligible.  Ineligible or unknown
         identifiers are reported explicitly and are **not** silently skipped:
         the operation reports what it did and what it could not do.
+
+        ``expected_versions`` (Stage 53B audit follow-up) carries the
+        revision version each selected fact showed the reviewer, by fact
+        id.  When supplied, a fact without a version for it is skipped
+        explicitly, and a fact whose current version differs from the
+        expected one is skipped with the stale-write reason — a stale
+        selection is never silently confirmed, so one reviewer's refresh
+        cannot bulldoze another reviewer's newer decision.
         """
         result = BulkReviewResult()
         seen: set[str] = set()
@@ -613,6 +686,24 @@ class FactReviewService:
                     {"fact_id": fact_id, "reason": "fact was not found"}
                 )
                 continue
+            if expected_versions is not None:
+                expected = expected_versions.get(fact_id)
+                if expected is None:
+                    result.skipped.append(
+                        {
+                            "fact_id": fact_id,
+                            "reason": (
+                                "no expected revision version was supplied "
+                                "for this fact"
+                            ),
+                        }
+                    )
+                    continue
+                try:
+                    _assert_expected_version(state, expected)
+                except ReviewConflictError as exc:
+                    result.skipped.append({"fact_id": fact_id, "reason": str(exc)})
+                    continue
             if state.status == ReviewStatus.CONFIRMED:
                 result.skipped.append(
                     {"fact_id": fact_id, "reason": "already confirmed"}

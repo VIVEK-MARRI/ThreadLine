@@ -55,7 +55,8 @@ class MeetingPipelineOrchestrator:
         self._meeting_repository = meeting_repository
         # Stage 53B: the reviewed-fact index reconciler.  Optional, and it
         # decides nothing on its own — it reconciles the derived index with
-        # the facts the effective-fact policy permits.
+        # the facts the effective-fact policy permits and that pass the
+        # adapter's grounding gate (Stage 53B.2).
         self._reviewed_fact_indexer = reviewed_fact_indexer
 
     def set_ownership_checker(self, checker: Callable[[], None] | None) -> None:

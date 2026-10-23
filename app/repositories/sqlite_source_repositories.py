@@ -142,12 +142,26 @@ class SQLiteMeetingRepository(AbstractMeetingRepository):
         self,
         organisation_id: Optional[str] = None,
         limit: Optional[int] = None,
+        *,
+        before_date: Optional[str] = None,
+        before_id: Optional[str] = None,
     ) -> list[Meeting]:
         query = "SELECT payload FROM meetings"
         args: list[object] = []
         if organisation_id is not None:
             query += " WHERE organisation_id = ?"
             args.append(organisation_id)
+        if before_date is not None:
+            # Keyset continuation over (meeting_date DESC, meeting_id ASC):
+            # the meeting_date column stores the ISO string, so a
+            # lexicographic comparison reproduces the ordering exactly and
+            # keeps the page bounded instead of resuming by offset.
+            keyset = " (meeting_date < ? OR (meeting_date = ? AND meeting_id > ?))"
+            if organisation_id is not None:
+                query += " AND" + keyset
+            else:
+                query += " WHERE" + keyset
+            args.extend([before_date, before_date, before_id or ""])
         query += " ORDER BY meeting_date DESC, meeting_id ASC"
         if limit is not None:
             query += " LIMIT ?"

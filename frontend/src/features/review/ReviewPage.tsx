@@ -302,8 +302,19 @@ export function ReviewPage(): React.JSX.Element {
                 onClick={() => {
                   setBulkResult(null);
                   setActionError(null);
+                  // Concurrency is per selected fact: the version each
+                  // queue row showed.  If a row is no longer in the loaded
+                  // page it cannot carry a version, so it is not submitted
+                  // (the backend rejects versionless facts anyway).
+                  const expectedVersions: Record<string, number> = {};
+                  for (const factId of checked) {
+                    const row = facts.find((fact) => fact.fact_id === factId);
+                    if (row) expectedVersions[factId] = row.revision_version;
+                  }
+                  const selected = Object.keys(expectedVersions);
+                  if (selected.length === 0) return;
                   bulk.mutate(
-                    { factIds: checked },
+                    { expectedVersions },
                     {
                       onSuccess: (result) => {
                         setBulkResult({
@@ -364,19 +375,31 @@ export function ReviewPage(): React.JSX.Element {
               onDismissConflict={() => setConflict(null)}
               onConfirm={(reason) =>
                 confirm.mutate(
-                  { factId: detail.data.fact_id, reason },
+                  {
+                    factId: detail.data.fact_id,
+                    expectedVersion: detail.data.revision_version,
+                    reason,
+                  },
                   { onSuccess: () => setConflict(null), onError: handleFailure },
                 )
               }
               onReject={(reason) =>
                 reject.mutate(
-                  { factId: detail.data.fact_id, reason },
+                  {
+                    factId: detail.data.fact_id,
+                    expectedVersion: detail.data.revision_version,
+                    reason,
+                  },
                   { onSuccess: () => setConflict(null), onError: handleFailure },
                 )
               }
               onEdit={(patch) =>
                 edit.mutate(
-                  { factId: detail.data.fact_id, patch },
+                  {
+                    factId: detail.data.fact_id,
+                    expectedVersion: detail.data.revision_version,
+                    patch,
+                  },
                   { onSuccess: () => setConflict(null), onError: handleFailure },
                 )
               }

@@ -333,20 +333,27 @@ def get_review_detail(
     response_model=ReviewActionResponse,
     summary="Confirm an extracted fact",
     description=(
-        "Confirm that the fact is true.  The original extraction and its "
-        "evidence are never modified.  Confirming an already-confirmed fact "
-        "is a no-op and records no new revision."
+        "Confirm that the fact is true.  The request must carry "
+        "expected_revision_version — the revision version the client was "
+        "shown; a fact that has since changed is refused with 409.  The "
+        "original extraction and its evidence are never modified.  "
+        "Confirming an already-confirmed fact at its current version is a "
+        "no-op and records no new revision."
     ),
 )
 def confirm_fact(
     fact_id: str,
-    payload: ReviewConfirmRequest | None = None,
+    payload: ReviewConfirmRequest,
     ctx: Authorisation = Depends(require_fact_review),
     service: FactReviewService = Depends(get_review_service),
 ) -> ReviewActionResponse:
-    reason = payload.reason if payload else None
     try:
-        state = service.confirm(fact_id, ctx.user.user_id if ctx.user else None, reason)
+        state = service.confirm(
+            fact_id,
+            ctx.user.user_id if ctx.user else None,
+            payload.reason,
+            expected_revision_version=payload.expected_revision_version,
+        )
         history = service.get_history(fact_id)
     except FactNotFoundError as exc:
         raise _translate(exc) from exc
@@ -364,20 +371,26 @@ def confirm_fact(
     response_model=ReviewActionResponse,
     summary="Reject an extracted fact",
     description=(
-        "Reject the fact.  A rejected fact is never an effective fact, under "
-        "any inclusion policy.  Rejecting an already-rejected fact is a "
-        "no-op and records no new revision."
+        "Reject the fact.  The request must carry expected_revision_version "
+        "— the revision version the client was shown; a fact that has since "
+        "changed is refused with 409.  A rejected fact is never an effective "
+        "fact, under any inclusion policy.  Rejecting an already-rejected "
+        "fact at its current version is a no-op and records no new revision."
     ),
 )
 def reject_fact(
     fact_id: str,
-    payload: ReviewRejectRequest | None = None,
+    payload: ReviewRejectRequest,
     ctx: Authorisation = Depends(require_fact_review),
     service: FactReviewService = Depends(get_review_service),
 ) -> ReviewActionResponse:
-    reason = payload.reason if payload else None
     try:
-        state = service.reject(fact_id, ctx.user.user_id if ctx.user else None, reason)
+        state = service.reject(
+            fact_id,
+            ctx.user.user_id if ctx.user else None,
+            payload.reason,
+            expected_revision_version=payload.expected_revision_version,
+        )
         history = service.get_history(fact_id)
     except FactNotFoundError as exc:
         raise _translate(exc) from exc
@@ -395,9 +408,12 @@ def reject_fact(
     response_model=ReviewActionResponse,
     summary="Correct an extracted fact's structured fields",
     description=(
-        "Correct the description, owner, deadline or severity of a fact.  The "
-        "evidence excerpt, its offsets, the grounding verdict, the match type, "
-        "the match score and the speaker cannot be edited."
+        "Correct the description, owner, deadline or severity of a fact.  "
+        "The request must carry expected_revision_version — the revision "
+        "version the client was shown; a fact that has since changed is "
+        "refused with 409 so a stale edit cannot overwrite newer values.  "
+        "The evidence excerpt, its offsets, the grounding verdict, the "
+        "match type, the match score and the speaker cannot be edited."
     ),
 )
 def edit_fact(
@@ -411,7 +427,7 @@ def edit_fact(
     patch = {
         name: value
         for name, value in payload.model_dump(exclude_unset=True).items()
-        if name != "reason"
+        if name != "reason" and name != "expected_revision_version"
     }
     if not patch:
         raise HTTPException(
@@ -424,6 +440,7 @@ def edit_fact(
             ctx.user.user_id if ctx.user else None,
             patch,
             payload.reason,
+            expected_revision_version=payload.expected_revision_version,
         )
         history = service.get_history(fact_id)
     except FactNotFoundError as exc:
@@ -444,7 +461,10 @@ def edit_fact(
     response_model=ReviewBulkConfirmResponse,
     summary="Confirm several facts at once",
     description=(
-        "Confirm a set of facts.  Identifiers that do not exist or are not "
+        "Confirm a set of facts.  Each requested fact id must carry the "
+        "revision version its queue row showed (expected_versions); a fact "
+        "whose current version differs is reported as skipped, never "
+        "silently confirmed.  Identifiers that do not exist or are not "
         "eligible are reported explicitly rather than silently skipped."
     ),
 )
@@ -457,7 +477,10 @@ def bulk_confirm_facts(
     service.list_reviewable_facts(meeting_id, limit=1)
     try:
         result = service.bulk_confirm(
-            payload.fact_ids, ctx.user.user_id if ctx.user else None, payload.reason
+            payload.fact_ids,
+            ctx.user.user_id if ctx.user else None,
+            payload.reason,
+            expected_versions=dict(payload.expected_versions),
         )
     except ReviewConflictError as exc:
         raise _translate(exc) from exc
@@ -476,7 +499,9 @@ def bulk_confirm_facts(
         "Bring the semantic index in step with the currently eligible "
         "reviewed facts of this organisation, or of one meeting.  This is "
         "derived-data work: no meeting is re-extracted, no review decision "
-        "is changed, and no source revision moves.  With "
+        "is changed, and no source revision moves.  An organisation-wide "
+        "pass is progressive — pass back next_cursor to reconcile the "
+        "next bounded page of meetings.  With "
         "REVIEWED_FACTS_IN_INTELLIGENCE=off the endpoint reports that "
         "indexing is disabled and changes nothing."
     ),
@@ -487,24 +512,41 @@ def sync_reviewed_facts(
     indexer=Depends(get_reviewed_fact_index_service),
 ) -> ReviewSyncResponse:
     request = payload or ReviewSyncRequest()
-    results = indexer.sync_organisation(
-        meeting_id=request.meeting_id, limit=request.limit
-    )
+    try:
+        outcome = indexer.sync_organisation(
+            meeting_id=request.meeting_id,
+            limit=request.limit,
+            cursor=request.cursor,
+        )
+    except ValueError as exc:
+        # A malformed continuation token is a client error, not a failed
+        # reconciliation: it never silently restarts the pass.
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+    results = outcome.results
     return ReviewSyncResponse(
         enabled=indexer.enabled,
         meetings=len(results),
         indexed=sum(result.indexed for result in results),
+        inserted=sum(result.inserted for result in results),
+        updated=sum(result.updated for result in results),
+        unchanged=sum(result.unchanged for result in results),
         removed=sum(result.removed for result in results),
         failed=sum(result.failed for result in results),
         details=[
             ReviewSyncMeetingResult(
                 meeting_id=result.meeting_id,
                 indexed=result.indexed,
+                inserted=result.inserted,
+                updated=result.updated,
+                unchanged=result.unchanged,
                 removed=result.removed,
                 failed=result.failed,
             )
             for result in results
         ],
+        next_cursor=outcome.next_cursor,
     )
 
 

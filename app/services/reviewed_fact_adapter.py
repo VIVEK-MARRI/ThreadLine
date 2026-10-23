@@ -12,18 +12,27 @@ What the adapter guarantees
    ``None``; a fact is anchored to a stable ``fact_id`` instead.
 2. **A review decision is not proof that an excerpt is grounded.**  The
    Stage 37 grounding verdict (``grounded``, ``match_type``, ``match_score``)
-   is copied through unchanged, and an ungrounded fact is explicitly marked as
-   not transcript-verified in its metadata.
+   is copied through verbatim on every emitted item; nothing here can make a
+   human decision look like transcript verification.
 3. **A corrected value is not the original transcript text.**  The effective
    (human) values and the original machine values are carried separately; the
    excerpt is copied verbatim and is never rewritten.
-4. **A rejected fact is never emitted.**  Inclusion is decided solely by
-   :class:`~app.services.effective_facts_service.EffectiveFactsService`, so
-   this adapter never implements a second, conflicting review-status policy.
-5. **A meeting-scoped fact is not given an invented entity id.**
+4. **A rejected fact is never emitted.**  Review-status inclusion is decided
+   solely by :class:`~app.services.effective_facts_service.EffectiveFactsService`,
+   so this adapter never implements a second, conflicting review-status policy.
+5. **An ungrounded fact is never emitted (Stage 53B.2).**  On top of the
+   status policy, the adapter additionally requires the Stage 37 grounding
+   verdict to be True — ``state.grounded is True``, the bool's default
+   ``False`` covering a missing or unknown verdict — before a fact becomes an
+   evidence item.  A review decision cannot promote grounding: human review
+   changes the status, never the verdict, so an ungrounded fact stays
+   ineligible no matter what a reviewer decides.  Consumers that legitimately
+   show unverified facts (the review workspace) are unaffected; they read the
+   review services directly and do not pass through this adapter.
+6. **A meeting-scoped fact is not given an invented entity id.**
    ``entity_id`` stays ``None`` until the data model carries a verified
    fact-to-entity link.
-6. **Invoking the adapter writes nothing — not even on the first call.**
+7. **Invoking the adapter writes nothing — not even on the first call.**
    It reads effective facts through
    :meth:`EffectiveFactsService.derive_effective_facts
    <app.services.effective_facts_service.EffectiveFactsService.derive_effective_facts>`,
@@ -41,9 +50,11 @@ Scope boundaries (Stage 53A)
   de-duplicating a fact against an observation is not possible here.  Source
   distinction is preserved instead: a distinct evidence type, a stable
   identifier, and ``mention_id=None``.
-- Inclusion in an evidence item is **not** a claim of truth or of transcript
-  grounding.  It only means the fact is an assertion a human has (or has not)
-  reviewed, and the metadata says which.
+- Inclusion in an evidence item is **not** a claim of truth.  It means the
+  fact is an assertion whose excerpt the Stage 37 grounding step located in
+  the transcript, and that a human has (or has not) reviewed it — the
+  metadata says which.  An excerpt that could not be located is never
+  included in the first place.
 """
 
 from __future__ import annotations
@@ -72,8 +83,21 @@ PROVENANCE_AI_PROPOSED = "ai_proposed_fact"
 #: The semantic index stores a record's source reference, so this marker lets
 #: the index reconciliation recognise a reviewed-fact record without adding a
 #: column to the index record (Stage 53B).  The retrieval path never relies
-#: on it: eligibility is decided by the effective-fact policy alone.
+#: on it: eligibility is decided by the effective-fact policy and this
+#: adapter's grounding gate together (Stage 53B/53B.2), not by the marker.
 REVIEWED_FACT_SOURCE_PREFIX = "Reviewed fact"
+
+
+def _is_grounding_gate_passing(state: ReviewState) -> bool:
+    """The intelligence-eligibility grounding gate (Stage 53B.2).
+
+    Returns ``True`` only for a fact whose Stage 37 grounding verdict is
+    ``True``.  ``ReviewState.grounded`` is a non-optional bool defaulting to
+    ``False``, so the ``is True`` check covers every non-verified shape:
+    an ``unverified`` match, a ``legacy`` record, and any recorded value
+    that is not exactly the boolean ``True``.
+    """
+    return state.grounded is True
 
 
 class ReviewedFactAdapter:
@@ -108,7 +132,10 @@ class ReviewedFactAdapter:
         Read-only on every call, including the first: the effective facts
         are read through the non-materialising derivation, so an
         extraction whose facts have no review rows yet is *not* turned
-        into durable ``proposed`` review rows.  The meeting id is
+        into durable ``proposed`` review rows.  Every returned fact has
+        passed both eligibility rules: the status policy of the
+        effective-fact service, and the adapter's grounding gate.  The
+        meeting id is
         honoured as given; the effective-fact service and the meeting
         repository are expected to be organisation-scoped (see
         ``app/repositories/scoped_repositories.py``), so a fact that
@@ -129,6 +156,8 @@ class ReviewedFactAdapter:
 
         items: list[EvidenceItem] = []
         for state in states:
+            if not _is_grounding_gate_passing(state):
+                continue
             item = self._to_evidence_item(
                 state,
                 meeting_date=meeting_date,

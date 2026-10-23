@@ -103,6 +103,33 @@ def _format_reviewed_fact(item: EvidenceItem, ts_str: str) -> str:
     elif original_description and not effective_description:
         lines.append(f"Original Extracted Value: {original_description}")
 
+    # The other structured fields the human holds, effective now (Stage 53B
+    # audit follow-up): labelled assertion values, never quoted transcript
+    # text.  A field the fact type does not carry is never mentioned; when a
+    # value differs from the machine's original, that original is shown
+    # separately so the correction stays visible and auditable.
+    for field_name in ("owner", "deadline", "severity"):
+        if field_name not in effective_values:
+            continue
+        effective = effective_values.get(field_name)
+        effective_text = (
+            effective.strip()
+            if isinstance(effective, str) and effective.strip()
+            else "(none)"
+        )
+        lines.append(f"{field_name.capitalize()}: {effective_text}")
+        original = original_values.get(field_name)
+        if original is None:
+            original_text = "(none)" if field_name in original_values else None
+        elif isinstance(original, str) and original.strip():
+            original_text = original.strip()
+        else:
+            original_text = "(none)"
+        if original_text is not None and original_text != effective_text:
+            lines.append(
+                f"Original Extracted {field_name.capitalize()}: {original_text}"
+            )
+
     if item.source_text:
         st = item.source_text
         if len(st) > MAX_SOURCE_TEXT_LENGTH:

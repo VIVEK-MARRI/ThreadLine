@@ -107,10 +107,19 @@ class ScopedMeetingRepository(AbstractMeetingRepository):
         self,
         organisation_id: Optional[str] = None,
         limit: Optional[int] = None,
+        *,
+        before_date: Optional[str] = None,
+        before_id: Optional[str] = None,
     ) -> list[Meeting]:
         # The scope always wins over a caller-supplied filter: tenant scope
-        # is a security property, not a caller preference.
-        return self._inner.list_meetings(self.organisation_id, limit=limit)
+        # is a security property, not a caller preference.  The keyset
+        # cursor is passed through, so paged passes stay inside the tenant.
+        return self._inner.list_meetings(
+            self.organisation_id,
+            limit=limit,
+            before_date=before_date,
+            before_id=before_id,
+        )
 
 
 class ScopedExtractionRepository(AbstractExtractionRepository):

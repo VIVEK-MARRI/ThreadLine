@@ -38,12 +38,24 @@ class AbstractMeetingRepository(ABC):
         self,
         organisation_id: Optional[str] = None,
         limit: Optional[int] = None,
+        *,
+        before_date: Optional[str] = None,
+        before_id: Optional[str] = None,
     ) -> list[Meeting]:
         """Return meetings newest first by meeting_date, then meeting_id.
 
         When organisation_id is given, only that organisation's meetings are
         returned. None preserves the legacy global enumeration. A positive
         limit bounds the returned rows; None means no repository-level bound.
+
+        The optional ``(before_date, before_id)`` pair is a stable keyset
+        cursor over that same ordering: ``before_date`` is the ISO
+        ``meeting_date`` of the last item a caller has already seen, and
+        ``before_id`` its meeting id.  Only meetings strictly **after**
+        that position — earlier dates, or equal dates with a greater
+        meeting id — are returned, so paged calls continue exactly where
+        the previous page stopped, with no duplicates and no omissions.
+        The pair is used together; omit both to start from the newest.
         """
         ...
 
@@ -85,12 +97,42 @@ class InMemoryMeetingRepository(AbstractMeetingRepository):
         self,
         organisation_id: Optional[str] = None,
         limit: Optional[int] = None,
+        *,
+        before_date: Optional[str] = None,
+        before_id: Optional[str] = None,
     ) -> list[Meeting]:
-        """Return meetings newest first, optionally scoped and bounded."""
+        """Return meetings newest first, optionally scoped, bounded and curtosed."""
         meetings = list(self._store.values())
         if organisation_id is not None:
             meetings = [meeting for meeting in meetings if meeting.organisation_id == organisation_id]
+        if before_date is not None:
+            # The keyset is the ISO-serialised (meeting_date, meeting_id)
+            # pair, matching the persistent backend's ordering column.
+            meetings = [
+                meeting
+                for meeting in meetings
+                if self._after_keyset(
+                    meeting.meeting_date.isoformat(),
+                    meeting.meeting_id,
+                    before_date,
+                    before_id or "",
+                )
+            ]
         meetings.sort(key=lambda meeting: (-meeting.meeting_date.timestamp(), meeting.meeting_id))
         if limit is not None:
             return meetings[: max(0, limit)]
         return meetings
+
+    @staticmethod
+    def _after_keyset(
+        date: str, meeting_id: str, before_date: str, before_id: str
+    ) -> bool:
+        """Whether ``(date, meeting_id)`` sorts strictly after the keyset.
+
+        The ordering is ``(meeting_date DESC, meeting_id ASC)``: after the
+        cursor means an earlier date, or the same date with a greater
+        meeting id.
+        """
+        if date != before_date:
+            return date < before_date
+        return meeting_id > before_id

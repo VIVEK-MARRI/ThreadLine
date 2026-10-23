@@ -624,7 +624,10 @@ def test_fact_review_contract_shapes(client):
 
     confirmed = client.post(
         f"/api/v1/reviews/facts/{fact['fact_id']}/confirm",
-        json={"reason": "checked"},
+        json={
+            "expected_revision_version": fact["revision_version"],
+            "reason": "checked",
+        },
         headers=headers,
     )
     assert confirmed.status_code == 200, confirmed.text
