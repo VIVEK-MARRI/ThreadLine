@@ -96,9 +96,9 @@ def _read_reviews(store, organisation_id: Optional[str]):
             "SELECT * FROM fact_reviews ORDER BY organisation_id, meeting_id, fact_id"
         ).fetchall()
         meetings = {
-            row["meeting_id"]: row
+            (row["organisation_id"], row["meeting_id"]): row
             for row in connection.execute(
-                "SELECT meeting_id, payload FROM meetings"
+                "SELECT organisation_id, meeting_id, payload FROM meetings"
             ).fetchall()
         }
     else:
@@ -108,9 +108,9 @@ def _read_reviews(store, organisation_id: Optional[str]):
             (organisation_id,),
         ).fetchall()
         meetings = {
-            row["meeting_id"]: row
+            (row["organisation_id"], row["meeting_id"]): row
             for row in connection.execute(
-                "SELECT meeting_id, payload FROM meetings WHERE organisation_id = ?",
+                "SELECT organisation_id, meeting_id, payload FROM meetings WHERE organisation_id = ?",
                 (organisation_id,),
             ).fetchall()
         }
@@ -154,7 +154,9 @@ def build_export(store, organisation_id: Optional[str] = None) -> dict:
         excerpt = row["evidence_excerpt"] or ""
         start = row["evidence_start"]
         end = row["evidence_end"]
-        transcript = _transcript_of(meetings.get(row["meeting_id"]))
+        transcript = _transcript_of(
+            meetings.get((row["organisation_id"], row["meeting_id"]))
+        )
 
         record = {
             "fact_id": fact_id,

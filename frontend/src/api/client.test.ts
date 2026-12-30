@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../types/api";
-import { configureApiClient, request } from "./client";
+import { configureApiClient, request, resetUnauthorizedNotified } from "./client";
 
 function jsonResponse(status: number, payload: unknown): Response {
   return new Response(payload === null ? "" : JSON.stringify(payload), {
@@ -88,6 +88,23 @@ describe("api client", () => {
     await request("/a").catch(() => undefined);
     await request("/b").catch(() => undefined);
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not consume the 401 handler on unauthenticated probes and re-arms after login", async () => {
+    const onUnauthorized = vi.fn();
+    configureApiClient({ events: { onUnauthorized } });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse(401, { detail: "nope" }));
+    await request("/api/v1/entities", { auth: false }).catch(() => undefined);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+
+    // Authenticated requests still fire the handler once...
+    await request("/api/v1/entities").catch(() => undefined);
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+
+    // ...and issuing a fresh session re-arms it for a later expiry.
+    resetUnauthorizedNotified();
+    await request("/api/v1/entities").catch(() => undefined);
+    expect(onUnauthorized).toHaveBeenCalledTimes(2);
   });
 
   it("serializes query parameters and skips empty values", async () => {

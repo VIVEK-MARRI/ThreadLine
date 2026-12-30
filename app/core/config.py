@@ -67,8 +67,8 @@ class Settings(BaseSettings):
     proactive_intelligence_enabled: bool = False
     # Seconds between scheduler ticks that enqueue per-organisation scans.
     # Must be positive (zero/unbounded intervals are rejected); the
-    # scheduler additionally refuses to run more often than the worker
-    # poll cadence allows.  Production guidance: 1800–7200.
+    # process-local scheduler respects this interval between ticks.
+    # Production guidance: 1800–7200.
     proactive_intelligence_interval_seconds: float = 3600.0
 
     # ------------------------------------------------------------------
@@ -88,6 +88,10 @@ class Settings(BaseSettings):
     # per email within the window before further attempts get HTTP 429.
     auth_rate_limit_max_attempts: int = 5
     auth_rate_limit_window_seconds: int = 900
+    # Bounded retention: expired/revoked sessions and old security events
+    # are pruned opportunistically on login/audit writes (see AuthService).
+    auth_session_retention_days: int = 30
+    auth_security_event_retention_days: int = 365
 
     # ------------------------------------------------------------------
     # Stage 34 expensive-endpoint rate limiting (process-local)
@@ -100,6 +104,13 @@ class Settings(BaseSettings):
     # interactive use never notices; tight loops and accidents get 429.
     query_rate_limit_requests: int = 60
     query_rate_limit_window_seconds: float = 60.0
+    # Extraction invokes the (possibly paid) provider, so it gets its own
+    # per-principal window separate from Q&A traffic.
+    extraction_rate_limit_requests: int = 60
+    extraction_rate_limit_window_seconds: float = 60.0
+    # Only enable behind a trusted reverse proxy that overwrites
+    # X-Forwarded-For; otherwise a client can spoof its IP to bypass limits.
+    trust_proxy_headers: bool = False
 
     # ---- Evidence grounding (Stage 37) ----
     # Extracted excerpts are model-generated claims about a transcript.  They
@@ -181,10 +192,12 @@ class Settings(BaseSettings):
 
     @field_validator(
         "auth_session_ttl_seconds",
-        "auth_pbkdf2_iterations",
         "auth_rate_limit_max_attempts",
         "auth_rate_limit_window_seconds",
+        "auth_session_retention_days",
+        "auth_security_event_retention_days",
         "query_rate_limit_requests",
+        "extraction_rate_limit_requests",
     )
     @classmethod
     def positive_auth_setting(cls, value):
@@ -192,11 +205,26 @@ class Settings(BaseSettings):
             raise ValueError("auth settings must be positive")
         return value
 
-    @field_validator("query_rate_limit_window_seconds")
+    @field_validator("auth_pbkdf2_iterations")
     @classmethod
-    def positive_query_window(cls, value: float) -> float:
+    def strong_pbkdf2_iterations(cls, value: int) -> int:
+        if value < 10_000:
+            raise ValueError("auth_pbkdf2_iterations must be at least 10000")
+        return value
+
+    @field_validator("api_v1_prefix")
+    @classmethod
+    def valid_api_prefix(cls, value: str) -> str:
+        prefix = value.rstrip("/")
+        if not prefix.startswith("/") or prefix == "/":
+            raise ValueError("api_v1_prefix must be a non-root path starting with '/'")
+        return prefix
+
+    @field_validator("query_rate_limit_window_seconds", "extraction_rate_limit_window_seconds")
+    @classmethod
+    def positive_rate_limit_window(cls, value: float) -> float:
         if value <= 0:
-            raise ValueError("query rate-limit window must be positive")
+            raise ValueError("rate-limit window must be positive")
         return value
 
     @field_validator("evidence_grounding_mode")
@@ -246,6 +274,22 @@ class Settings(BaseSettings):
                 f"got '{value}'"
             )
         return normalized
+
+    @property
+    def effective_embedding_model(self) -> str:
+        """Embedding model actually used by the active provider.
+
+        ``ACTIVE_EMBEDDING_MODEL`` defaults to ``"fake"`` for offline runs.
+        When an operator switches ``EMBEDDING_PROVIDER=openai`` without also
+        setting a model, use the OpenAI provider's real default instead of
+        sending the literal string ``"fake"`` to the API.  Both provider
+        calls and semantic-index model keys go through this single property.
+        """
+        if self.active_embedding_model != "fake":
+            return self.active_embedding_model
+        if self.embedding_provider.lower() == "openai":
+            return "text-embedding-3-small"
+        return "fake"
 
     @property
     def reviewed_facts_indexed(self) -> bool:

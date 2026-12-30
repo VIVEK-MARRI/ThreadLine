@@ -196,6 +196,7 @@ def _build_tenant_graph(organisation_id: str) -> dict:
         interpreter=interpreter,
         policy=policy,
         dependency_repo=repos.dependencies,
+        current_revision_lookup=_revision_lookup,
     )
     evidence = EvidenceRetrievalService(
         entity_repo=repos.entities,
@@ -219,7 +220,7 @@ def _build_tenant_graph(organisation_id: str) -> dict:
     semantic_indexing = SemanticIndexingService(
         embedding_provider=_embedding_provider,
         repository=repos.semantic,
-        embedding_model_name=settings.active_embedding_model,
+        embedding_model_name=settings.effective_embedding_model,
         representation_version=settings.active_representation_version,
         current_revision_lookup=_revision_lookup,
     )
@@ -241,7 +242,7 @@ def _build_tenant_graph(organisation_id: str) -> dict:
         semantic_repository=repos.semantic,
         meeting_repository=repos.meetings,
         current_revision_lookup=_revision_lookup,
-        embedding_model_name=settings.active_embedding_model,
+        embedding_model_name=settings.effective_embedding_model,
         representation_version=settings.active_representation_version,
     )
     pipeline = MeetingPipelineOrchestrator(
@@ -604,29 +605,63 @@ _FRONTEND_DIST = _frontend_dist_dir()
 # Served directly; everything else falls through to the SPA shell below.
 _ROOT_STATIC_SUFFIXES = frozenset({".ico", ".svg", ".png", ".webmanifest", ".txt"})
 
+# Backend-owned prefixes.  Matched exactly or with a following slash so a
+# frontend route such as "healthcheck" is never swallowed by the health
+# endpoint's prefix, and a bare "api" path is still a JSON 404.
+_SYSTEM_PATHS = frozenset({"api", "health", "docs", "redoc", "openapi.json"})
+
+
+def _frontend_path_kind(full_path: str) -> str:
+    """Classify a catch-all path as ``system``, ``static`` or ``spa``.
+
+    - ``system``: backend/API/docs paths — answered with a JSON 404, never
+      the SPA shell.
+    - ``static``: bundle assets (``assets/...``) and root static files
+      (favicon, manifest, …) — served when present, 404 when missing,
+      never the SPA shell.
+    - ``spa``: genuine client-side routes — served ``index.html``.
+    """
+    path = full_path.strip("/")
+    if not path:
+        return "spa"
+    first = path.split("/", 1)[0]
+    if first in _SYSTEM_PATHS:
+        return "system"
+    if first == "assets":
+        return "static"
+    if Path(path).suffix in _ROOT_STATIC_SUFFIXES:
+        return "static"
+    return "spa"
+
+
 if _FRONTEND_DIST is not None:
     from fastapi.staticfiles import StaticFiles
 
-    app.mount("/assets", StaticFiles(directory=_FRONTEND_DIST / "assets"), name="frontend-assets")
+    _assets_dir = _FRONTEND_DIST / "assets"
+    if _assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=_assets_dir), name="frontend-assets")
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def _spa_fallback(full_path: str):
         """Serve the SPA shell for frontend routes; keep API 404s JSON.
 
         Registered last so every /api/*, /health, /docs and /redoc route
-        matches first.  Unknown API paths still return a JSON 404 — only
-        genuine frontend paths receive index.html.
+        matches first.  Unknown backend paths and missing static files
+        return a JSON 404 — only genuine frontend paths receive
+        index.html.
         """
-        from fastapi.responses import FileResponse, PlainTextResponse
+        from fastapi.responses import FileResponse, JSONResponse
 
-        if full_path.startswith(("api/", "health", "docs", "redoc", "openapi.json")):
-            return PlainTextResponse("Not Found", status_code=404)
-        if full_path:
+        kind = _frontend_path_kind(full_path)
+        if kind == "system":
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
+        if kind == "static":
             target = (_FRONTEND_DIST / full_path).resolve()
             try:
                 target.relative_to(_FRONTEND_DIST.resolve())
             except ValueError:
-                return PlainTextResponse("Not Found", status_code=404)
-            if target.is_file() and target.suffix in _ROOT_STATIC_SUFFIXES:
+                return JSONResponse({"detail": "Not Found"}, status_code=404)
+            if target.is_file():
                 return FileResponse(target)
+            return JSONResponse({"detail": "Not Found"}, status_code=404)
         return FileResponse(_FRONTEND_DIST / "index.html")

@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
 
 /* Tooltip: CSS-driven, appears on hover AND keyboard focus. */
 
@@ -43,45 +50,91 @@ export function Dropdown({
 }): React.JSX.Element {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
+
+  function menuItems(): HTMLButtonElement[] {
+    return Array.from(
+      menuRef.current?.querySelectorAll<HTMLButtonElement>(
+        '[role="menuitem"]:not(:disabled)',
+      ) ?? [],
+    );
+  }
+
+  function closeAndRestoreFocus(): void {
+    setOpen(false);
+    triggerRef.current?.focus();
+  }
 
   useEffect(() => {
     if (!open) return;
     function onPointerDown(event: PointerEvent): void {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
     }
-    function onKeyDown(event: KeyboardEvent): void {
-      if (event.key === "Escape") setOpen(false);
-    }
     document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open ]);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
+
+  function onTriggerKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>): void {
+    if (event.key === "Enter" || event.key === " " || event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const focusLast = event.key === "ArrowUp";
+      setOpen(true);
+      // Focus the first (or last) enabled menuitem after the menu mounts.
+      requestAnimationFrame(() => {
+        const items = menuItems();
+        (focusLast ? items[items.length - 1] : items[0])?.focus();
+      });
+    }
+  }
+
+  function onMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
+    const items = menuItems();
+    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeAndRestoreFocus();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (items.length === 0) return;
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      items[(index + delta + items.length) % items.length]?.focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0]?.focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items[items.length - 1]?.focus();
+    } else if (event.key === "Tab") {
+      setOpen(false);
+    }
+  }
 
   return (
     <div className="tl-dropdown" ref={rootRef}>
-      <div
-        role="button"
-        tabIndex={0}
+      <button
+        ref={triggerRef}
+        type="button"
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
         aria-label={label}
         className="tl-dropdown-trigger"
         onClick={() => setOpen((value) => !value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            setOpen((value) => !value);
-          }
-        }}
+        onKeyDown={onTriggerKeyDown}
       >
         {trigger}
-      </div>
+      </button>
       {open ? (
-        <div id={menuId} role="menu" aria-label={label} className={["tl-menu", `tl-menu-${align}`].join(" ")}>
+        <div
+          id={menuId}
+          ref={menuRef}
+          role="menu"
+          aria-label={label}
+          className={["tl-menu", `tl-menu-${align}`].join(" ")}
+          onKeyDown={onMenuKeyDown}
+        >
           {items.map((item) => (
             <button
               key={item.id}

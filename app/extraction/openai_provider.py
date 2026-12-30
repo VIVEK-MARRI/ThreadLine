@@ -78,7 +78,7 @@ def _parse_extraction_payload(raw: dict, meeting_id: str) -> ExtractionResult:
         ]
     except (KeyError, TypeError, ValueError) as exc:
         raise ExtractionProviderResponseError(
-            f"Provider response did not match expected schema: {exc}"
+            f"Provider response did not match expected schema ({type(exc).__name__})"
         ) from exc
 
     return ExtractionResult(
@@ -157,22 +157,29 @@ class OpenAIExtractionProvider(AbstractExtractionProvider):
             logger.error(
                 "OpenAI API call failed for meeting=%s: %s",
                 meeting_id,
-                exc,
-                exc_info=True,
+                type(exc).__name__,
             )
             raise ExtractionError(
                 f"OpenAI API call failed: {type(exc).__name__}"
             ) from exc
 
         raw_content = response.choices[0].message.content
-        logger.debug("OpenAI raw response for meeting=%s: %s", meeting_id, raw_content)
+        # Never log raw model output: it contains transcript excerpts.
+        if not isinstance(raw_content, str):
+            raise ExtractionProviderResponseError(
+                "Provider returned no JSON text content"
+            )
 
         try:
             payload = json.loads(raw_content)
         except json.JSONDecodeError as exc:
             raise ExtractionProviderResponseError(
-                f"Provider returned non-JSON content: {exc}"
+                "Provider returned malformed JSON content"
             ) from exc
+        if not isinstance(payload, dict):
+            raise ExtractionProviderResponseError(
+                "Provider returned a non-object JSON payload"
+            )
 
         result = _parse_extraction_payload(payload, meeting_id)
         logger.info(

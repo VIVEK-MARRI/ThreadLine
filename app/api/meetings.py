@@ -7,7 +7,7 @@ ExtractionService.
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from app.models.background_job import BackgroundJobType
 
 from app.api.auth import Authorisation, get_request_context, require_permission
@@ -56,12 +56,55 @@ from app.schemas.meeting import (
     MeetingSummarySchema,
 )
 from app.services.extraction_service import ExtractionService, MeetingNotFoundError
+from app.services.rate_limit import SlidingWindowRateLimiter
 from app.services.meeting_service import MeetingConflictError, MeetingService
 from app.services.processing_consistency_service import get_consistency_status
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/meetings", tags=["Meetings"])
+
+_extraction_limiter: SlidingWindowRateLimiter | None = None
+_extraction_limiter_params: tuple[int, float] | None = None
+
+
+def _get_extraction_limiter() -> SlidingWindowRateLimiter:
+    global _extraction_limiter, _extraction_limiter_params
+    params = (
+        settings.extraction_rate_limit_requests,
+        settings.extraction_rate_limit_window_seconds,
+    )
+    if _extraction_limiter is None or _extraction_limiter_params != params:
+        _extraction_limiter = SlidingWindowRateLimiter(
+            max_requests=params[0], window_seconds=params[1],
+        )
+        _extraction_limiter_params = params
+    return _extraction_limiter
+
+
+def require_extraction_rate_limit(
+    request: Request,
+    ctx: Authorisation = Depends(get_request_context),
+) -> None:
+    """Bound paid extraction calls per principal with HTTP 429 + Retry-After."""
+    import math
+
+    if ctx.user is not None:
+        key = f"user:{ctx.user.user_id}"
+    else:
+        from app.api.auth import client_ip
+        key = f"ip:{client_ip(request)}"
+    allowed, retry_after = _get_extraction_limiter().check(key)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "error": "rate_limited",
+                "message": "Too many extraction requests. Please slow down and try again.",
+                "retry_after_seconds": math.ceil(retry_after),
+            },
+            headers={"Retry-After": str(math.ceil(retry_after))},
+        )
 
 # ---------------------------------------------------------------------------
 # Shared repository singletons
@@ -295,6 +338,7 @@ def _meeting_consistency(meeting_id, ctx) -> dict:
         job_repository=ctx.repos.jobs,
         extraction_repository=ctx.repos.extractions,
         mention_repository=ctx.repos.mentions,
+        dependency_repository=ctx.repos.dependencies,
         semantic_repository=ctx.repos.semantic,
     )
 
@@ -599,6 +643,7 @@ def extract_meeting(
     meeting_id: str,
     service: ExtractionService = Depends(get_extraction_service),
     ctx: Authorisation = Depends(require_permission(Permission.PROCESSING_RUN)),
+    _rate_limited: None = Depends(require_extraction_rate_limit),
 ) -> ExtractionResponse:
     """Trigger extraction refresh and enqueue its distinct processing revision.
 

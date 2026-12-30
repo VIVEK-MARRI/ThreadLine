@@ -6,12 +6,14 @@ considered a generated answer supported by the cited evidence.  Its opinion
 is never converted into ground truth, and the deterministic headline metrics
 are computed without it.
 
-The judge adds a second model call, so it is opt-in only:
-``--judge`` on the runners, plus the live-test opt-in environment variable
-that the repository already uses.
+Implementation status: the judge module is a **reserved, unwired design
+placeholder** — neither ``run_qa`` nor ``run_extraction`` implements a
+``--judge`` flag or calls ``judge_answers``. No judge result is produced by
+any runner today. Wiring it requires a deliberate opt-in flag and a live
+model call, and its output must remain a diagnostics-only block.
 
-Because the evaluation dataset is synthetic, only synthetic transcripts are
-ever sent to the judge.
+Because the evaluation dataset is synthetic, only synthetic transcripts may
+ever be sent to the judge.
 """
 
 from __future__ import annotations

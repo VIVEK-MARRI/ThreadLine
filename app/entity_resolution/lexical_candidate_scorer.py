@@ -106,9 +106,10 @@ SCORING_METHOD: str = "lexical_weighted_coverage"
 """Identifier label attached to every scored candidate this scorer produces."""
 
 # Sanity-check: weights must sum to 1.0 so the max non-exact score equals 1.0.
-assert abs(WEIGHT_MENTION_COVERAGE + WEIGHT_CANDIDATE_COVERAGE - 1.0) < 1e-9, (
-    "WEIGHT_MENTION_COVERAGE + WEIGHT_CANDIDATE_COVERAGE must equal 1.0"
-)
+if abs(WEIGHT_MENTION_COVERAGE + WEIGHT_CANDIDATE_COVERAGE - 1.0) >= 1e-9:
+    raise RuntimeError(
+        "WEIGHT_MENTION_COVERAGE + WEIGHT_CANDIDATE_COVERAGE must equal 1.0"
+    )
 
 
 # ---------------------------------------------------------------------------

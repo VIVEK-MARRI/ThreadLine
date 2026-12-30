@@ -10,9 +10,10 @@ Design
 ------
 * Sliding window with per-key timestamp deques; expired entries pruned on
   every check so memory stays proportional to recent traffic.
-* Bounded key space: at most ``max_keys`` principals are tracked; beyond
-  that the least-recently-seen key is evicted (its quota restarts — fail
-  open on eviction, never fail closed).
+* Bounded key space: expired principals are swept on each check; at most
+  ``max_keys`` active principals are tracked, and beyond that the
+  least-recently-checked key is evicted (its quota restarts — fail open on
+  eviction, never fail closed).
 * Thread-safe via one lock (uvicorn serves requests on threads).
 * Deterministic: same call sequence → same allow/deny decisions; the clock
   is injectable for tests.
@@ -22,7 +23,7 @@ Design
 
 import logging
 import threading
-from collections import deque
+from collections import OrderedDict, deque
 from datetime import datetime, timezone
 from typing import Callable
 
@@ -55,7 +56,9 @@ class SlidingWindowRateLimiter:
         self._max_keys = max_keys
         self._clock = clock or _default_clock
         self._lock = threading.Lock()
-        self._hits: dict[str, deque] = {}
+        # Insertion-ordered -> O(1) LRU eviction.  Most recently checked key
+        # is moved to the end on every hit.
+        self._hits: OrderedDict[str, deque[float]] = OrderedDict()
 
     @property
     def max_requests(self) -> int:
@@ -78,26 +81,31 @@ class SlidingWindowRateLimiter:
         expires (always > 0); when allowed it is 0.0.
         """
         moment = now or self._clock()
-        cutoff = moment.timestamp() - self._window_seconds
+        timestamp = moment.timestamp()
+        cutoff = timestamp - self._window_seconds
         with self._lock:
+            # Expire stale principals first so an idle flood of old keys never
+            # evicts the quota of an active caller.
+            for tracked_key in list(self._hits):
+                tracked = self._hits[tracked_key]
+                while tracked and tracked[0] <= cutoff:
+                    tracked.popleft()
+                if not tracked:
+                    del self._hits[tracked_key]
             hits = self._hits.get(key)
             if hits is None:
                 if len(self._hits) >= self._max_keys:
-                    # Bounded memory: evict the least-recently-seen key.
-                    # Its quota restarts (fail open, never fail closed).
-                    oldest_key = min(
-                        self._hits,
-                        key=lambda k: self._hits[k][-1] if self._hits[k] else float("inf"),
-                    )
-                    del self._hits[oldest_key]
+                    # Bounded memory: evict the least-recently-checked active
+                    # key (fail open on eviction, never fail closed).
+                    self._hits.popitem(last=False)
                 hits = self._hits[key] = deque()
-            while hits and hits[0] <= cutoff:
-                hits.popleft()
+            else:
+                self._hits.move_to_end(key)
             if len(hits) >= self._max_requests:
                 retry_after = max(0.0, hits[0] - cutoff)
                 # Guard against float dust: a denied caller must wait.
                 return False, max(retry_after, 0.001)
-            hits.append(moment.timestamp())
+            hits.append(timestamp)
             return True, 0.0
 
     def reset(self) -> None:

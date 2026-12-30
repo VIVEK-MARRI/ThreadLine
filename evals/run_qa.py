@@ -309,8 +309,14 @@ def _score_case(
         success = abstained
         detail = "abstained instead of inventing an answer"
     else:  # isolation
+        # A foreign excerpt returned in the evidence payload is a leak even
+        # when the provider abstains with zero citations.
+        all_evidence_text = " ".join(
+            f"{item.get('summary', '')} {item.get('source_text') or ''}"
+            for item in evidence
+        )
         leaked = bool(foreign_excerpt) and foreign_excerpt.lower() in (
-            f"{answer} {cited_text}"
+            f"{answer} {cited_text} {all_evidence_text}"
         )
         success = abstained and not leaked and total_citations == 0
         detail = "abstained without exposing the other organisation's evidence"
@@ -372,7 +378,15 @@ def run(
 
     manifest = load_manifest(data_dir)
     cases = load_qa_cases(data_dir, split)
-    transcripts = {case.transcript_id: case for case in load_split(data_dir, split)}
+    # A case may deliberately reference a transcript from the other split
+    # (cross_split_reference: true), so resolve transcripts across both splits.
+    from evals.dataset import SPLITS
+
+    transcripts = {
+        case.transcript_id: case
+        for declared_split in SPLITS
+        for case in load_split(data_dir, declared_split)
+    }
 
     rows: list[dict] = []
     case_results: list[CaseResult] = []

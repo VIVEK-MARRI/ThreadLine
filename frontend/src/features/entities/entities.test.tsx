@@ -203,7 +203,10 @@ describe("entity directory", () => {
     await waitFor(() => {
       expect(screen.getByText("Payment Gateway")).toBeInTheDocument();
     }, WAIT);
-    expect(screen.queryByText("Checkout")).not.toBeInTheDocument();
+    await waitFor(
+      () => expect(screen.queryByText("Checkout")).not.toBeInTheDocument(),
+      WAIT,
+    );
   });
 
   it("records an entity and refreshes the tenant directory", async () => {

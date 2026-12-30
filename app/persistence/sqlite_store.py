@@ -13,7 +13,7 @@ from threading import RLock
 from typing import Iterator
 
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 10
 
 
 # Categories of extracted items that carry evidence.
@@ -67,6 +67,19 @@ class SQLiteSourceStore:
         self._connection.execute("PRAGMA busy_timeout = 5000")
         self._migrate()
 
+    @staticmethod
+    def _execute_statements(connection: sqlite3.Connection, script: str) -> None:
+        """Run DDL statements individually inside the caller's transaction.
+
+        ``executescript`` implicitly commits any pending transaction, which
+        breaks migration atomicity; ``execute`` keeps every statement under
+        the enclosing ``BEGIN IMMEDIATE``.
+        """
+        for statement in script.split(";"):
+            text = statement.strip()
+            if text:
+                connection.execute(text)
+
     def _migrate(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.transaction() as connection:
@@ -79,7 +92,7 @@ class SQLiteSourceStore:
             ).fetchone()
             current = row[0] if row else 0
             if current < 1:
-                connection.executescript(
+                self._execute_statements(connection,
                     """
                     CREATE TABLE IF NOT EXISTS meetings (
                         meeting_id TEXT PRIMARY KEY,
@@ -122,7 +135,7 @@ class SQLiteSourceStore:
                         ON dependencies(source_entity_id);
                     CREATE INDEX IF NOT EXISTS idx_dependencies_target
                         ON dependencies(target_entity_id);
-                    INSERT INTO schema_version(version) VALUES (1);
+                    INSERT OR IGNORE INTO schema_version(version) VALUES (1);
                     """
                 )
                 current = 1
@@ -152,7 +165,7 @@ class SQLiteSourceStore:
                     "CREATE INDEX IF NOT EXISTS idx_jobs_claim "
                     "ON background_jobs(status, next_retry_at, created_at)"
                 )
-                connection.execute("INSERT INTO schema_version(version) VALUES (2)")
+                connection.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (2)")
                 current = 2
             if current < 3:
                 connection.execute(
@@ -161,7 +174,7 @@ class SQLiteSourceStore:
                 connection.execute(
                     "ALTER TABLE background_jobs ADD COLUMN processing_revision TEXT"
                 )
-                connection.execute("INSERT INTO schema_version(version) VALUES (3)")
+                connection.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (3)")
                 current = 3
             if current < 4:
                 for _table, _column in (
@@ -187,7 +200,7 @@ class SQLiteSourceStore:
                     "CREATE INDEX IF NOT EXISTS idx_dependencies_meeting_revision "
                     "ON dependencies(meeting_id, source_revision)"
                 )
-                connection.execute("INSERT INTO schema_version(version) VALUES (4)")
+                connection.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (4)")
                 current = 4
             if current < 5:
                 # Stage 24 tenant isolation.  Every tenant-owned table gains
@@ -245,7 +258,7 @@ class SQLiteSourceStore:
                     "ON background_jobs(organisation_id, status, next_retry_at)",
                 ):
                     connection.execute(_index_ddl)
-                connection.executescript(
+                self._execute_statements(connection,
                     """
                     CREATE TABLE IF NOT EXISTS users (
                         user_id TEXT PRIMARY KEY,
@@ -312,7 +325,7 @@ class SQLiteSourceStore:
                         ON security_events(occurred_at);
                     """
                 )
-                connection.execute("INSERT INTO schema_version(version) VALUES (5)")
+                connection.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (5)")
             if current < 6:
                 # Stage 34 proactive intelligence.  Durable per-scan result
                 # payload on the job row itself (no new tables): the scan
@@ -325,7 +338,7 @@ class SQLiteSourceStore:
                 connection.execute(
                     "ALTER TABLE background_jobs ADD COLUMN result_summary TEXT"
                 )
-                connection.execute("INSERT INTO schema_version(version) VALUES (6)")
+                connection.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (6)")
                 current = 6
             if current < 7:
                 # Stage 37 evidence grounding.  Extraction evidence stored
@@ -352,7 +365,7 @@ class SQLiteSourceStore:
                             "UPDATE extraction_results SET payload = ? WHERE meeting_id = ?",
                             (json.dumps(payload, sort_keys=True), row[0]),
                         )
-                connection.execute("INSERT INTO schema_version(version) VALUES (7)")
+                connection.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (7)")
                 current = 7
             if current < 8:
                 # Stage 51 human-in-the-loop review.  Two tables:
@@ -367,7 +380,7 @@ class SQLiteSourceStore:
                 # evidence excerpt is held once, on the state row; revisions
                 # reference the evidence span instead of duplicating
                 # transcript text.
-                connection.executescript(
+                self._execute_statements(connection,
                     """
                     CREATE TABLE IF NOT EXISTS fact_reviews (
                         fact_id TEXT NOT NULL,
@@ -422,13 +435,185 @@ class SQLiteSourceStore:
                         ON fact_review_revisions(organisation_id, fact_id, sequence);
                     """
                 )
-                connection.execute("INSERT INTO schema_version(version) VALUES (8)")
+                connection.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (8)")
                 current = 8
+            if current < 9:
+                # Audit-hardening: record the client IP on login attempts so a
+                # distributed spray of unknown emails cannot bypass the
+                # per-email throttle and exhaust PBKDF2 CPU.
+                columns = {
+                    row[1] for row in connection.execute("PRAGMA table_info(auth_login_attempts)")
+                }
+                if "ip" not in columns:
+                    connection.execute(
+                        "ALTER TABLE auth_login_attempts ADD COLUMN ip TEXT"
+                    )
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_attempts_ip_time "
+                    "ON auth_login_attempts(ip, attempted_at)"
+                )
+                connection.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (9)")
+                current = 9
+            if current < 10:
+                # Enforce composite tenant/meeting integrity for fact review
+                # state and history.  Existing invalid rows are normalised or
+                # removed before the new constraints are installed.
+                connection.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_meetings_org_id "
+                    "ON meetings(organisation_id, meeting_id)"
+                )
+                self._execute_statements(connection,
+                    """
+                    DROP TABLE IF EXISTS fact_review_revisions_v10;
+                    DROP TABLE IF EXISTS fact_reviews_v10;
+                    CREATE TABLE fact_reviews_v10 (
+                        fact_id TEXT NOT NULL,
+                        organisation_id TEXT NOT NULL,
+                        meeting_id TEXT NOT NULL,
+                        fact_type TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        effective_values TEXT NOT NULL,
+                        original_values TEXT NOT NULL,
+                        evidence_excerpt TEXT NOT NULL,
+                        evidence_start INTEGER,
+                        evidence_end INTEGER,
+                        match_type TEXT,
+                        match_score REAL,
+                        speaker TEXT,
+                        grounded INTEGER NOT NULL DEFAULT 0,
+                        legacy INTEGER NOT NULL DEFAULT 0,
+                        source_revision INTEGER NOT NULL DEFAULT 1,
+                        reviewer_user_id TEXT,
+                        reviewed_at TEXT,
+                        reason TEXT,
+                        revision_version INTEGER NOT NULL DEFAULT 1,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        PRIMARY KEY (organisation_id, fact_id),
+                        FOREIGN KEY (organisation_id, meeting_id)
+                            REFERENCES meetings(organisation_id, meeting_id)
+                            ON DELETE CASCADE
+                    );
+                    CREATE TABLE fact_review_revisions_v10 (
+                        revision_id TEXT PRIMARY KEY,
+                        fact_id TEXT NOT NULL,
+                        organisation_id TEXT NOT NULL,
+                        meeting_id TEXT NOT NULL,
+                        fact_type TEXT NOT NULL,
+                        sequence INTEGER NOT NULL,
+                        action TEXT NOT NULL,
+                        resulting_status TEXT NOT NULL,
+                        reviewer_user_id TEXT,
+                        reviewed_at TEXT NOT NULL,
+                        reason TEXT,
+                        previous_values TEXT NOT NULL,
+                        resulting_values TEXT NOT NULL,
+                        evidence_start INTEGER,
+                        evidence_end INTEGER,
+                        source_revision INTEGER NOT NULL DEFAULT 1,
+                        created_at TEXT NOT NULL,
+                        UNIQUE (organisation_id, fact_id, sequence),
+                        FOREIGN KEY (organisation_id, meeting_id)
+                            REFERENCES meetings(organisation_id, meeting_id)
+                            ON DELETE CASCADE,
+                        FOREIGN KEY (organisation_id, fact_id)
+                            REFERENCES fact_reviews_v10(organisation_id, fact_id)
+                            ON DELETE CASCADE
+                    );
+                    """
+                )
+                connection.execute(
+                    """
+                    INSERT INTO fact_reviews_v10 (
+                        fact_id, organisation_id, meeting_id, fact_type, status,
+                        effective_values, original_values, evidence_excerpt,
+                        evidence_start, evidence_end, match_type, match_score, speaker,
+                        grounded, legacy, source_revision, reviewer_user_id, reviewed_at,
+                        reason, revision_version, created_at, updated_at
+                    )
+                    SELECT
+                        r.fact_id,
+                        m.organisation_id,
+                        r.meeting_id,
+                        r.fact_type,
+                        r.status,
+                        r.effective_values,
+                        r.original_values,
+                        r.evidence_excerpt,
+                        r.evidence_start,
+                        r.evidence_end,
+                        r.match_type,
+                        r.match_score,
+                        r.speaker,
+                        r.grounded,
+                        r.legacy,
+                        r.source_revision,
+                        r.reviewer_user_id,
+                        r.reviewed_at,
+                        r.reason,
+                        r.revision_version,
+                        r.created_at,
+                        r.updated_at
+                    FROM fact_reviews r
+                    JOIN meetings m ON m.meeting_id = r.meeting_id
+                    """
+                )
+                connection.execute(
+                    """
+                    INSERT INTO fact_review_revisions_v10 (
+                        revision_id, fact_id, organisation_id, meeting_id, fact_type,
+                        sequence, action, resulting_status, reviewer_user_id, reviewed_at,
+                        reason, previous_values, resulting_values, evidence_start,
+                        evidence_end, source_revision, created_at
+                    )
+                    SELECT
+                        rv.revision_id,
+                        rv.fact_id,
+                        m.organisation_id,
+                        rv.meeting_id,
+                        rv.fact_type,
+                        rv.sequence,
+                        rv.action,
+                        rv.resulting_status,
+                        rv.reviewer_user_id,
+                        rv.reviewed_at,
+                        rv.reason,
+                        rv.previous_values,
+                        rv.resulting_values,
+                        rv.evidence_start,
+                        rv.evidence_end,
+                        rv.source_revision,
+                        rv.created_at
+                    FROM fact_review_revisions rv
+                    JOIN meetings m ON m.meeting_id = rv.meeting_id
+                    JOIN fact_reviews_v10 r
+                      ON r.organisation_id = m.organisation_id
+                     AND r.fact_id = rv.fact_id
+                    """
+                )
+                connection.execute("DROP TABLE fact_review_revisions")
+                connection.execute("DROP TABLE fact_reviews")
+                connection.execute("ALTER TABLE fact_reviews_v10 RENAME TO fact_reviews")
+                connection.execute(
+                    "ALTER TABLE fact_review_revisions_v10 RENAME TO fact_review_revisions"
+                )
+                self._execute_statements(connection,
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_fact_reviews_meeting
+                        ON fact_reviews(organisation_id, meeting_id);
+                    CREATE INDEX IF NOT EXISTS idx_fact_reviews_status
+                        ON fact_reviews(organisation_id, status);
+                    CREATE INDEX IF NOT EXISTS idx_fact_review_revisions_fact
+                        ON fact_review_revisions(organisation_id, fact_id, sequence);
+                    """
+                )
+                connection.execute("INSERT OR IGNORE INTO schema_version(version) VALUES (10)")
+                current = 10
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
         with self._lock:
-            self._connection.execute("BEGIN")
+            self._connection.execute("BEGIN IMMEDIATE")
             try:
                 yield self._connection
             except Exception:
@@ -436,6 +621,20 @@ class SQLiteSourceStore:
                 raise
             else:
                 self._connection.commit()
+
+    @contextmanager
+    def read(self) -> Iterator[sqlite3.Connection]:
+        """Serialize reads against the single shared connection's writer."""
+        with self._lock:
+            yield self._connection
+
+    def fetch_one(self, sql: str, params: tuple = ()) -> sqlite3.Row | None:
+        with self._lock:
+            return self._connection.execute(sql, params).fetchone()
+
+    def fetch_all(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._connection.execute(sql, params).fetchall()
 
     def close(self) -> None:
         with self._lock:
@@ -450,7 +649,8 @@ class SQLiteSourceStore:
             return False
 
     def migration_version(self) -> int:
-        row = self._connection.execute(
-            "SELECT version FROM schema_version ORDER BY version DESC LIMIT 1"
-        ).fetchone()
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT version FROM schema_version ORDER BY version DESC LIMIT 1"
+            ).fetchone()
         return int(row[0]) if row else 0

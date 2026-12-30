@@ -58,9 +58,9 @@ export function ReviewDetail({
   pending: boolean;
   conflict: string | null;
   errorMessage: string | null;
-  onConfirm: (reason: string | null) => void;
-  onReject: (reason: string | null) => void;
-  onEdit: (patch: ReviewEditPatch) => void;
+  onConfirm: (reason: string | null, onSuccess: () => void) => void;
+  onReject: (reason: string | null, onSuccess: () => void) => void;
+  onEdit: (patch: ReviewEditPatch, onSuccess: () => void) => void;
   onDismissConflict: () => void;
 }): React.JSX.Element {
   const [editing, setEditing] = useState(false);
@@ -191,10 +191,7 @@ export function ReviewDetail({
                 fact={fact}
                 pending={pending}
                 disabled={false}
-                onSubmit={(patch) => {
-                  onEdit(patch);
-                  setEditing(false);
-                }}
+                onSubmit={(patch) => onEdit(patch, () => setEditing(false))}
                 onCancel={() => setEditing(false)}
               />
             </Card>
@@ -204,7 +201,7 @@ export function ReviewDetail({
                 variant="primary"
                 loading={pending}
                 disabled={pending}
-                onClick={() => onConfirm(null)}
+                onClick={() => onConfirm(null, () => undefined)}
               >
                 Confirm fact
               </Button>
@@ -277,17 +274,16 @@ export function ReviewDetail({
       {rejecting ? (
         <Dialog
           title="Reject this fact?"
-          description="A rejected fact is excluded from the effective-fact set under the review inclusion policies. The original extraction is kept as history. Reviewed extraction facts are not yet connected to the intelligence surfaces, so rejecting a fact does not change current insights or answers."
+          description="A rejected fact is excluded from the effective-fact set under the review inclusion policies. The original extraction is kept as history. By default, reviewed extraction facts are not connected to the intelligence surfaces; when reviewed-fact retrieval is enabled, rejecting a fact removes it from future answers."
           onClose={() => setRejecting(false)}
           footer={
             <>
               <Button
                 variant="danger"
                 loading={pending}
-                onClick={() => {
-                  onReject(reason.trim() ? reason.trim() : null);
-                  setRejecting(false);
-                }}
+                onClick={() =>
+                  onReject(reason.trim() ? reason.trim() : null, () => setRejecting(false))
+                }
               >
                 Reject fact
               </Button>

@@ -173,6 +173,7 @@ def get_consistency_status(
     job_repository=None,
     extraction_repository=None,
     mention_repository=None,
+    dependency_repository=None,
     semantic_repository=None,
 ) -> dict:
     """Return the durable consistency state for one meeting.
@@ -247,8 +248,9 @@ def get_consistency_status(
         try:
             revisions: list[int] = []
             for record in semantic_repository.list_all():
-                record_meeting = getattr(record, "meeting_id", None)
-                if record_meeting is not None and record_meeting != meeting_id:
+                # A meeting-less semantic record (e.g. org-level corpus) has no
+                # claim about this meeting's revision and must not poison it.
+                if getattr(record, "meeting_id", None) != meeting_id:
                     continue
                 record_rev = getattr(record, "source_revision", None)
                 if record_rev is not None:
@@ -335,6 +337,19 @@ def get_consistency_status(
             logger.debug(
                 "processing_consistency: mention scan failed for meeting %s; "
                 "keeping stale-mention count at 0.",
+                meeting_id,
+            )
+    if dependency_repository is not None and source_revision is not None:
+        try:
+            for dependency in dependency_repository.list_all():
+                if getattr(dependency, "meeting_id", None) != meeting_id:
+                    continue
+                if int(getattr(dependency, "source_revision", 1) or 1) != source_revision:
+                    stale_dependencies += 1
+        except (KeyError, ValueError, TypeError, AttributeError):
+            logger.debug(
+                "processing_consistency: dependency scan failed for meeting %s; "
+                "keeping stale-dependency count at 0.",
                 meeting_id,
             )
 

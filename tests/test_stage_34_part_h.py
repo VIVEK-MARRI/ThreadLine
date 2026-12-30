@@ -94,19 +94,21 @@ class TestOpenAINLContract:
     def test_invocation_shape(self):
         captured = {}
         provider = OpenAINaturalLanguageAnswerProvider(model="test-model")
-        provider._client = _chat_client(captured, "answer [evabc123]")
+        provider._client = _chat_client(captured, "answer [a1b2c3d4e5f6] [NOTE]")
         answer = provider.generate_answer("what is blocked?", _context())
         assert captured["model"] == "test-model"
         assert captured["temperature"] == 0
         roles = [message["role"] for message in captured["messages"]]
         assert roles == ["system", "user"]
         assert "what is blocked?" in captured["messages"][1]["content"]
-        assert answer.cited_evidence_ids == ["evabc123"]
+        assert answer.cited_evidence_ids == ["a1b2c3d4e5f6"]
         assert answer.insufficient_evidence is False
 
     def test_citations_deduplicated_in_order(self):
-        parsed = _parse_provider_response("see [evabc123] and again [evabc123] plus [evdef456]")
-        assert parsed.cited_evidence_ids == ["evabc123", "evdef456"]
+        parsed = _parse_provider_response(
+            "see [a1b2c3d4e5f6] and again [a1b2c3d4e5f6] plus [f6e5d4c3b2a1] [CRITICAL]"
+        )
+        assert parsed.cited_evidence_ids == ["a1b2c3d4e5f6", "f6e5d4c3b2a1"]
 
     def test_insufficient_phrases_detected(self):
         parsed = _parse_provider_response("There is insufficient evidence to answer.")
@@ -187,10 +189,11 @@ class TestOpenAIEmbeddingContract:
         with pytest.raises(EmbeddingError):
             provider.embed_text("hello")
 
-    def test_missing_key_rejected_at_construction(self, monkeypatch):
+    def test_missing_key_rejected_on_first_use_not_construction(self, monkeypatch):
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        provider = OpenAIEmbeddingProvider(api_key=None)
         with pytest.raises(EmbeddingProviderNotConfiguredError):
-            OpenAIEmbeddingProvider(api_key=None)
+            provider.embed_text("hello")
 
     def test_empty_text_rejected(self):
         provider = OpenAIEmbeddingProvider(api_key="test-key")

@@ -74,7 +74,7 @@ def list_my_organisations(user: User = Depends(require_user())):
     service = get_auth_service()
     views = []
     for membership in service.active_memberships(user.user_id):
-        organisation = service._repo.get_organisation(membership.organisation_id)
+        organisation = service.get_organisation(membership.organisation_id)
         if organisation is None or organisation.status != OrganisationStatus.ACTIVE:
             continue
         views.append(
@@ -109,14 +109,11 @@ def rename_organisation(
     request: RenameOrganisationRequest,
     ctx: Authorisation = Depends(require_org_permission(Permission.ORG_MANAGE)),
 ) -> OrganisationResponse:
-    from datetime import datetime, timezone
-
     service = get_auth_service()
     try:
-        updated = service._repo.update_organisation(
-            ctx.organisation.model_copy(
-                update={"name": request.name, "updated_at": datetime.now(timezone.utc)}
-            )
+        updated = service.rename_organisation(
+            ctx.organisation_id,
+            request.name,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -124,7 +121,7 @@ def rename_organisation(
 
 
 def _member_response(ctx: Authorisation, membership) -> MembershipResponse:
-    member_user = get_auth_service()._repo.get_user_by_id(membership.user_id)
+    member_user = get_auth_service().get_user_by_id(membership.user_id)
     return MembershipResponse(
         organisation_id=membership.organisation_id,
         user_id=membership.user_id,
@@ -143,9 +140,7 @@ def _member_response(ctx: Authorisation, membership) -> MembershipResponse:
 def list_members(
     ctx: Authorisation = Depends(require_org_permission(Permission.MEMBER_MANAGE)),
 ):
-    memberships = get_auth_service()._repo.list_memberships_by_org(
-        ctx.organisation_id, active_only=False
-    )
+    memberships = get_auth_service().list_members(ctx.organisation_id)
     return [_member_response(ctx, m) for m in memberships]
 
 
@@ -181,7 +176,7 @@ def add_member(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    membership = get_auth_service()._repo.get_membership(ctx.organisation_id, user.user_id)
+    membership = get_auth_service().get_membership(ctx.organisation_id, user.user_id)
     return _member_response(ctx, membership)
 
 
@@ -189,7 +184,7 @@ def add_member(
     "/{organisation_id}/members/{user_id}",
     response_model=MembershipResponse,
     summary="Change a member role",
-    description="ADMIN and OWNER. Only an OWNER may grant OWNER. The last OWNER is protected.",
+    description="ADMIN and OWNER. Only an OWNER may grant, demote or remove OWNER. The last OWNER is protected.",
 )
 def change_member_role(
     user_id: str,
@@ -216,7 +211,7 @@ def change_member_role(
     "/{organisation_id}/members/{user_id}",
     response_model=MembershipResponse,
     summary="Remove a member",
-    description="ADMIN and OWNER. Removal is a tombstone: access ends immediately. The last OWNER is protected.",
+    description="ADMIN and OWNER. Only an OWNER may remove an OWNER. Removal is a tombstone: access ends immediately. The last OWNER is protected.",
 )
 def remove_member(
     user_id: str,
@@ -247,10 +242,18 @@ def disable_user(
     user_id: str,
     ctx: Authorisation = Depends(require_org_permission(Permission.ORG_MANAGE)),
 ) -> UserResponse:
+    from app.auth.service import LastOwnerError, NotAMemberError
+
     try:
         user = get_auth_service().disable_user(
-            acting_user_id=ctx.user.user_id, target_user_id=user_id
+            acting_organisation_id=ctx.organisation_id,
+            acting_user_id=ctx.user.user_id,
+            target_user_id=user_id,
         )
+    except NotAMemberError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except LastOwnerError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return _user_to_response(user)
@@ -266,10 +269,16 @@ def enable_user(
     user_id: str,
     ctx: Authorisation = Depends(require_org_permission(Permission.ORG_MANAGE)),
 ) -> UserResponse:
+    from app.auth.service import NotAMemberError
+
     try:
         user = get_auth_service().enable_user(
-            acting_user_id=ctx.user.user_id, target_user_id=user_id
+            acting_organisation_id=ctx.organisation_id,
+            acting_user_id=ctx.user.user_id,
+            target_user_id=user_id,
         )
+    except NotAMemberError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return _user_to_response(user)

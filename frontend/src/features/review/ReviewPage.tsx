@@ -134,9 +134,11 @@ export function ReviewPage(): React.JSX.Element {
       />
 
       <Alert tone="info" title="What a review decision changes today">
-        A review decision is recorded against the extracted fact and its evidence. It does
-        not yet change insights, attention, timelines, or answers: those services are
-        derived from meeting observations, not from extracted facts.
+        A review decision is recorded against the extracted fact and its evidence. By
+        default, insights, attention, timelines, and answers remain derived from meeting
+        observations, not extracted facts. When reviewed-fact retrieval is explicitly
+        enabled, eligible facts can also appear in answers with their review and grounding
+        status shown.
       </Alert>
 
       {actionError ? (
@@ -373,34 +375,52 @@ export function ReviewPage(): React.JSX.Element {
               conflict={conflict}
               errorMessage={null}
               onDismissConflict={() => setConflict(null)}
-              onConfirm={(reason) =>
+              onConfirm={(reason, onSuccess) =>
                 confirm.mutate(
                   {
                     factId: detail.data.fact_id,
                     expectedVersion: detail.data.revision_version,
                     reason,
                   },
-                  { onSuccess: () => setConflict(null), onError: handleFailure },
+                  {
+                    onSuccess: () => {
+                      setConflict(null);
+                      onSuccess();
+                    },
+                    onError: handleFailure,
+                  },
                 )
               }
-              onReject={(reason) =>
+              onReject={(reason, onSuccess) =>
                 reject.mutate(
                   {
                     factId: detail.data.fact_id,
                     expectedVersion: detail.data.revision_version,
                     reason,
                   },
-                  { onSuccess: () => setConflict(null), onError: handleFailure },
+                  {
+                    onSuccess: () => {
+                      setConflict(null);
+                      onSuccess();
+                    },
+                    onError: handleFailure,
+                  },
                 )
               }
-              onEdit={(patch) =>
+              onEdit={(patch, onSuccess) =>
                 edit.mutate(
                   {
                     factId: detail.data.fact_id,
                     expectedVersion: detail.data.revision_version,
                     patch,
                   },
-                  { onSuccess: () => setConflict(null), onError: handleFailure },
+                  {
+                    onSuccess: () => {
+                      setConflict(null);
+                      onSuccess();
+                    },
+                    onError: handleFailure,
+                  },
                 )
               }
             />

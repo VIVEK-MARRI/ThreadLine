@@ -126,7 +126,7 @@ class TestReviewMigration:
         store = SQLiteSourceStore(path)
         try:
             assert store.migration_version() == SCHEMA_VERSION
-            assert SCHEMA_VERSION == 8
+            assert SCHEMA_VERSION >= 8
 
             meeting = store._connection.execute(
                 "SELECT payload FROM meetings WHERE meeting_id = 'm-legacy'"

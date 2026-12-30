@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 [![Python](https://img.shields.io/badge/Python-3.12%2B-blue.svg)](app/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-2.x-009688.svg)](app/main.py)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688.svg)](app/main.py)
 [![Pydantic](https://img.shields.io/badge/Pydantic-2.x-e92063.svg)](app/schemas/)
 [![SQLite](https://img.shields.io/badge/SQLite-durable-lightgrey.svg)](app/persistence/)
 [![React](https://img.shields.io/badge/React-19-61dafb.svg)](frontend/)
@@ -221,9 +221,10 @@ npm ci
 npm run dev                          # http://localhost:5173, proxies /api to :8000
 ```
 
-No LLM key is needed: ThreadLine runs on deterministic fake providers out of
-the box (`EXTRACTION_PROVIDER=fake`). Set `EXTRACTION_PROVIDER=openai` with an
-`OPENAI_API_KEY` only for real extractions. See [.env.example](.env.example).
+The default extraction provider is `openai`, so real extractions require
+`OPENAI_API_KEY`. For an offline setup or smoke test, set
+`EXTRACTION_PROVIDER=fake`; the fake provider needs no API key.
+See [.env.example](.env.example).
 
 Create the first organisation and owner while the server is userless (anonymous
 access ends permanently once an owner exists — there are no default credentials):
@@ -237,6 +238,16 @@ curl -X POST http://localhost:8000/api/v1/auth/bootstrap \
 
 Then log in and pass the bearer token with your organisation via the
 `X-Organisation-ID` header.
+
+## Fact review
+
+Extracted facts enter review with a proposed state. Organisation owners and
+admins with fact-review permission can confirm, reject, or edit facts while
+preserving the original extraction and append-only review history. Rejected
+facts are excluded from effective intelligence; confirmed and edited facts
+follow the configured intelligence inclusion policy. Reviewed facts are never
+presented as newly verified if their evidence was not grounded in the source
+transcript.
 
 ## Testing
 

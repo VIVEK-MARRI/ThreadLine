@@ -198,8 +198,8 @@ class QueryEntityResolver:
 
         if not matched:
             logger.debug(
-                "QueryEntityResolver: no entity matched for question=%r → UNRESOLVED",
-                question[:80],
+                "QueryEntityResolver: status=UNRESOLVED candidates=%d",
+                len(candidate_names),
             )
             return EntityResolutionResult(
                 status=EntityResolutionStatus.UNRESOLVED,

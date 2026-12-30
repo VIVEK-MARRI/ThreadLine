@@ -114,6 +114,10 @@ def validate_baseline(baseline: dict, report: dict) -> None:
             "baseline must come from a live (real provider) run, not a "
             f"{baseline['run_kind']!r} run"
         )
+    if not baseline.get("complete", False) or not baseline.get("headline_available", False):
+        raise BaselineError(
+            "baseline must be a complete run with headline metrics available"
+        )
     if report.get("run_kind") != "live":
         raise BaselineError(
             "a plumbing-only run cannot be compared against a live baseline"

@@ -253,12 +253,13 @@ answerable-QA success drops by more than the margin (default 0.05). When no
 valid baseline exists, the comparison is reported as **not applicable** —
 never as a pass, and never fabricated.
 
-## Optional LLM judge
+## Optional LLM judge (not wired)
 
-Disabled by default, and never part of a headline metric. It records whether
-a *judged* model considered a generated answer supported by its cited
-evidence, and reports its own failures and skipped cases. Its opinion is
-never converted into ground truth. Only synthetic transcripts are ever sent.
+`evals/judge.py` defines a reserved judge contract, but no runner exposes
+`--judge` or calls it today: no judge result is produced by the harness.
+If wired later, it must stay opt-in, diagnostics-only, never part of a
+headline metric, and never a source of ground truth. Only synthetic
+transcripts may ever be sent.
 
 ## Reproducibility
 

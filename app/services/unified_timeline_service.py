@@ -164,6 +164,7 @@ class UnifiedTimelineService:
                     "is_valid_transition": obs.is_valid_transition,
                     "interpreted_state": obs.interpreted_state.value if obs.interpreted_state else None,
                     "transition_skipped_reason": obs.transition_skipped_reason,
+                    "source_text": obs.evidence_text,
                 }
 
             events.append(

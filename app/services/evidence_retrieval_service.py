@@ -28,6 +28,7 @@ from app.models.natural_language import (
     _make_evidence_id,
 )
 from app.models.portfolio import PortfolioRiskLevel
+from app.models.timeline import TimelineEventType
 from app.repositories.entity_repository import AbstractEntityRepository
 from app.repositories.meeting_repository import AbstractMeetingRepository
 from app.services.action_recommendation_service import ActionRecommendationService
@@ -322,23 +323,25 @@ class EvidenceRetrievalService:
             return items
 
         for ev in timeline.events:
-            if ev.event_type == "OBSERVATION":
+            # TimelineEventType values are OBSERVATION / STATE_CHANGE; the
+            # EvidenceType for a state change is STATE_TRANSITION.
+            if ev.event_type == TimelineEventType.OBSERVATION.value:
                 ev_type = EvidenceType.OBSERVATION
                 weight = 1
                 meta = {"meeting_id": ev.related_meeting_id}
-            elif ev.event_type == "STATE_TRANSITION":
+            elif ev.event_type == TimelineEventType.STATE_CHANGE.value:
                 ev_type = EvidenceType.STATE_TRANSITION
                 weight = 3 if ev.event_metadata.get("to_state") in ("BLOCKED", "RESOLVED") else 2
                 meta = ev.event_metadata
             else:
                 continue
-                
+
             source_text = None
-            if include_source_text and ev.event_metadata.get("source_text"):
-                source_text = ev.event_metadata["source_text"]
+            if include_source_text:
+                source_text = ev.event_metadata.get("source_text") or ev.description
 
             # Format the summary
-            if ev.event_type == "STATE_TRANSITION":
+            if ev.event_type == TimelineEventType.STATE_CHANGE.value:
                 fr = ev.event_metadata.get("from_state", "UNKNOWN")
                 to = ev.event_metadata.get("to_state", "UNKNOWN")
                 summary = f"State changed from {fr} to {to}. {ev.description}"

@@ -40,8 +40,7 @@ HIGH:
 
 MEDIUM:
   - attention_level is MEDIUM, OR
-  - one or more EntityImpact records have impact_level == MEDIUM, OR
-  - active_insight_count > 0 AND action_count > 0
+  - one or more EntityImpact records have impact_level == MEDIUM
 
 LOW:
   - observation_count > 0 and no stronger risk condition applies
@@ -214,6 +213,7 @@ class PortfolioIntelligenceService:
         interpreter: AbstractStateInterpreter,
         policy: AbstractTemporalStatePolicy,
         dependency_repo: Optional[AbstractDependencyRepository] = None,
+        current_revision_lookup=None,
     ) -> None:
         self._entity_repo = entity_repo
 
@@ -252,6 +252,7 @@ class PortfolioIntelligenceService:
             entity_repo=entity_repo,
             mention_repo=mention_repo,
             dependency_repo=dependency_repo,
+            current_revision_lookup=current_revision_lookup,
         )
         self._impact_service = ImpactAnalysisService(
             entity_repo=entity_repo,

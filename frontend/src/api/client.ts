@@ -49,6 +49,11 @@ export function configureApiClient(options: {
   }
 }
 
+/** Re-arm the single-shot 401 handler after a new token is issued. */
+export function resetUnauthorizedNotified(): void {
+  state.unauthorizedNotified = false;
+}
+
 /** Base URL for tests / integration harnesses to override per-run. */
 export function getApiBaseUrl(): string {
   if (typeof import.meta !== "undefined" && import.meta.env?.VITE_API_BASE_URL) {
@@ -135,7 +140,9 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
   if (response.ok) return payload as T;
 
-  if (response.status === 401 && state.events && !state.unauthorizedNotified) {
+  // Unauthenticated probes (bootstrap/login detection) must never consume the
+  // single-shot handler; otherwise a later real session expiry is ignored.
+  if (auth && response.status === 401 && state.events && !state.unauthorizedNotified) {
     state.unauthorizedNotified = true;
     try {
       state.events.onUnauthorized();

@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from abc import ABC, abstractmethod
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from threading import RLock
 from typing import Callable, Optional
 
@@ -57,7 +57,29 @@ class DuplicateOrganisationError(ValueError):
     """Raised when the organisation slug is already taken."""
 
 
+class BootstrapConflictError(Exception):
+    """Raised when bootstrap is requested while users already exist."""
+
+
 class AbstractAuthRepository(ABC):
+    # -- atomic first-run bootstrap -------------------------------------
+    @abstractmethod
+    def bootstrap_state(
+        self,
+        *,
+        user: User,
+        organisation: Organisation,
+        member: OrganisationMember,
+        session: AuthSession,
+        events: list[SecurityEvent],
+    ) -> None:
+        """Atomically persist the first user, org, owner membership, session
+        and audit events, refusing if any user already exists.
+
+        A failure anywhere in this operation must leave the identity store
+        unchanged so a failed first boot never closes bootstrap.
+        """
+        ...
     # -- users ---------------------------------------------------------
     @abstractmethod
     def create_user(self, user: User) -> User: ...
@@ -115,14 +137,29 @@ class AbstractAuthRepository(ABC):
     def revoke_session(self, session_id: str) -> None: ...
     @abstractmethod
     def revoke_sessions_for_user(self, user_id: str) -> int: ...
+    def prune_sessions(self, before: datetime) -> int:
+        """Delete sessions expired or revoked strictly before ``before``.
+
+        Default is a no-op for backends without retention support; the
+        production backends override it.  Returns rows deleted.
+        """
+        return 0
 
     # -- login attempts (brute-force protection) --------------------------
     @abstractmethod
-    def record_login_attempt(self, email: str, *, success: bool) -> None: ...
+    def record_login_attempt(
+        self, email: str, *, success: bool, ip: Optional[str] = None
+    ) -> None: ...
     @abstractmethod
     def count_recent_failures(self, email: str, since: datetime) -> int: ...
+    @abstractmethod
+    def count_recent_failures_by_ip(self, since: datetime, ip: str) -> int: ...
 
     # -- audit -------------------------------------------------------------
+    def prune_security_events(self, before: datetime) -> int:
+        """Delete security events strictly before ``before`` (default no-op)."""
+        return 0
+
     @abstractmethod
     def record_event(self, event: SecurityEvent) -> SecurityEvent: ...
     @abstractmethod
@@ -149,7 +186,7 @@ class InMemoryAuthRepository(AbstractAuthRepository):
         self._members: dict[tuple[str, str], OrganisationMember] = {}
         self._sessions: dict[str, AuthSession] = {}
         self._sessions_by_token: dict[str, str] = {}
-        self._attempts: list[tuple[str, datetime, bool]] = []
+        self._attempts: list[tuple[str, datetime, bool, Optional[str]]] = []
         self._events: list[SecurityEvent] = []
 
     # -- users ---------------------------------------------------------
@@ -174,10 +211,15 @@ class InMemoryAuthRepository(AbstractAuthRepository):
 
     def update_user(self, user: User) -> User:
         with self._lock:
-            if user.user_id not in self._users:
+            previous = self._users.get(user.user_id)
+            if previous is None:
                 raise KeyError(user.user_id)
             self._users[user.user_id] = user
-            self._email_index[normalize_email(user.email)] = user.user_id
+            new_email = normalize_email(user.email)
+            old_email = normalize_email(previous.email)
+            if old_email != new_email:
+                self._email_index.pop(old_email, None)
+            self._email_index[new_email] = user.user_id
             return user
 
     def delete_user(self, user_id: str) -> None:
@@ -195,6 +237,35 @@ class InMemoryAuthRepository(AbstractAuthRepository):
     def user_count(self) -> int:
         with self._lock:
             return len(self._users)
+
+    def bootstrap_state(
+        self,
+        *,
+        user: User,
+        organisation: Organisation,
+        member: OrganisationMember,
+        session: AuthSession,
+        events: list[SecurityEvent],
+    ) -> None:
+        with self._lock:
+            if self._users:
+                raise BootstrapConflictError("bootstrap is closed: users already exist")
+            email = normalize_email(user.email)
+            slug = organisation.slug.strip().lower()
+            if email in self._email_index:
+                raise DuplicateUserError(f"email '{email}' is already registered")
+            if slug in self._slug_index:
+                raise DuplicateOrganisationError(f"slug '{slug}' is already taken")
+            stored_user = user.model_copy(update={"email": email})
+            stored_org = organisation.model_copy(update={"slug": slug})
+            self._users[stored_user.user_id] = stored_user
+            self._email_index[email] = stored_user.user_id
+            self._orgs[stored_org.organisation_id] = stored_org
+            self._slug_index[slug] = stored_org.organisation_id
+            self._members[(member.organisation_id, member.user_id)] = member
+            self._sessions[session.session_id] = session
+            self._sessions_by_token[session.token_hash] = session.session_id
+            self._events.extend(events)
 
     # -- organisations --------------------------------------------------
     def create_organisation(self, organisation: Organisation) -> Organisation:
@@ -218,10 +289,15 @@ class InMemoryAuthRepository(AbstractAuthRepository):
 
     def update_organisation(self, organisation: Organisation) -> Organisation:
         with self._lock:
-            if organisation.organisation_id not in self._orgs:
+            previous = self._orgs.get(organisation.organisation_id)
+            if previous is None:
                 raise KeyError(organisation.organisation_id)
             self._orgs[organisation.organisation_id] = organisation
-            self._slug_index[organisation.slug.strip().lower()] = organisation.organisation_id
+            new_slug = organisation.slug.strip().lower()
+            old_slug = previous.slug.strip().lower()
+            if old_slug != new_slug:
+                self._slug_index.pop(old_slug, None)
+            self._slug_index[new_slug] = organisation.organisation_id
             return organisation
 
     def delete_organisation(self, organisation_id: str) -> None:
@@ -332,20 +408,52 @@ class InMemoryAuthRepository(AbstractAuthRepository):
                     count += 1
             return count
 
-    # -- login attempts ----------------------------------------------------
-    def record_login_attempt(self, email: str, *, success: bool) -> None:
+    def prune_sessions(self, before: datetime) -> int:
         with self._lock:
-            self._attempts.append((normalize_email(email), self._clock(), success))
+            doomed = [
+                session_id
+                for session_id, session in self._sessions.items()
+                if (session.expires_at is not None and session.expires_at < before)
+                or (session.revoked_at is not None and session.revoked_at < before)
+            ]
+            for session_id in doomed:
+                session = self._sessions.pop(session_id)
+                self._sessions_by_token.pop(session.token_hash, None)
+            return len(doomed)
+
+    # -- login attempts ----------------------------------------------------
+    def record_login_attempt(
+        self, email: str, *, success: bool, ip: Optional[str] = None
+    ) -> None:
+        with self._lock:
+            now = self._clock()
+            cutoff = now - timedelta(days=1)
+            self._attempts = [row for row in self._attempts if row[1] >= cutoff]
+            self._attempts.append((normalize_email(email), now, success, ip))
 
     def count_recent_failures(self, email: str, since: datetime) -> int:
         with self._lock:
             target = normalize_email(email)
             return sum(
-                1 for (address, at, ok) in self._attempts
+                1 for (address, at, ok, _ip) in self._attempts
                 if address == target and not ok and at >= since
             )
 
+    def count_recent_failures_by_ip(self, since: datetime, ip: str) -> int:
+        with self._lock:
+            return sum(
+                1 for (_address, at, ok, attempt_ip) in self._attempts
+                if attempt_ip == ip and not ok and at >= since
+            )
+
     # -- audit ---------------------------------------------------------------
+    def prune_security_events(self, before: datetime) -> int:
+        with self._lock:
+            kept = [e for e in self._events if e.occurred_at >= before]
+            deleted = len(self._events) - len(kept)
+            self._events = kept
+            return deleted
+
     def record_event(self, event: SecurityEvent) -> SecurityEvent:
         with self._lock:
             self._events.append(event)
@@ -368,7 +476,7 @@ class InMemoryAuthRepository(AbstractAuthRepository):
             if organisation_id is not None:
                 rows = [e for e in rows if e.organisation_id == organisation_id]
             rows.sort(key=lambda e: e.occurred_at)
-            return rows[-limit:]
+            return rows[-limit:] if limit > 0 else []
 
 
 class SQLiteAuthRepository(AbstractAuthRepository):
@@ -446,15 +554,15 @@ class SQLiteAuthRepository(AbstractAuthRepository):
         return stored
 
     def get_user_by_id(self, user_id: str) -> Optional[User]:
-        row = self._store._connection.execute(
+        row = self._store.fetch_one(
             "SELECT * FROM users WHERE user_id = ?", (user_id,)
-        ).fetchone()
+        )
         return self._user_from_row(row) if row else None
 
     def get_user_by_email(self, email: str) -> Optional[User]:
-        row = self._store._connection.execute(
+        row = self._store.fetch_one(
             "SELECT * FROM users WHERE email = ?", (normalize_email(email),)
-        ).fetchone()
+        )
         return self._user_from_row(row) if row else None
 
     def update_user(self, user: User) -> User:
@@ -474,8 +582,72 @@ class SQLiteAuthRepository(AbstractAuthRepository):
             connection.execute("DELETE FROM users WHERE user_id = ?", (user_id,))
 
     def user_count(self) -> int:
-        row = self._store._connection.execute("SELECT COUNT(*) FROM users").fetchone()
+        row = self._store.fetch_one("SELECT COUNT(*) FROM users")
         return int(row[0])
+
+    def bootstrap_state(
+        self,
+        *,
+        user: User,
+        organisation: Organisation,
+        member: OrganisationMember,
+        session: AuthSession,
+        events: list[SecurityEvent],
+    ) -> None:
+        email = normalize_email(user.email)
+        slug = organisation.slug.strip().lower()
+        stored_user = user.model_copy(update={"email": email})
+        stored_org = organisation.model_copy(update={"slug": slug})
+        with self._store.transaction() as connection:
+            row = connection.execute("SELECT COUNT(*) FROM users").fetchone()
+            if int(row[0]) != 0:
+                raise BootstrapConflictError("bootstrap is closed: users already exist")
+            try:
+                connection.execute(
+                    "INSERT INTO users(user_id, email, password_hash, status, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (stored_user.user_id, stored_user.email, stored_user.password_hash,
+                     stored_user.status.value, _iso(stored_user.created_at),
+                     _iso(stored_user.updated_at)),
+                )
+                connection.execute(
+                    "INSERT INTO organisations(organisation_id, name, slug, status, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (stored_org.organisation_id, stored_org.name, stored_org.slug,
+                     stored_org.status.value, _iso(stored_org.created_at),
+                     _iso(stored_org.updated_at)),
+                )
+                connection.execute(
+                    "INSERT INTO organisation_members(member_id, organisation_id, user_id, role, status, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (member.member_id, member.organisation_id, member.user_id,
+                     member.role.value, member.status.value, _iso(member.created_at),
+                     _iso(member.updated_at)),
+                )
+                connection.execute(
+                    "INSERT INTO auth_sessions(session_id, token_hash, user_id, created_at, expires_at, revoked_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (session.session_id, session.token_hash, session.user_id,
+                     _iso(session.created_at), _iso(session.expires_at),
+                     _iso(session.revoked_at)),
+                )
+                for event in events:
+                    connection.execute(
+                        "INSERT INTO security_events(event_id, occurred_at, event_type, user_id, organisation_id, detail)"
+                        " VALUES (?, ?, ?, ?, ?, ?)",
+                        (event.event_id, _iso(event.occurred_at), event.event_type.value,
+                         event.user_id, event.organisation_id,
+                         json.dumps(event.detail, sort_keys=True)),
+                    )
+            except sqlite3.IntegrityError as exc:
+                message = str(exc).lower()
+                if "organisations" in message:
+                    raise DuplicateOrganisationError(
+                        f"slug '{slug}' is already taken"
+                    ) from exc
+                raise DuplicateUserError(
+                    f"email '{email}' is already registered"
+                ) from exc
 
     # -- organisations --------------------------------------------------
     def create_organisation(self, organisation: Organisation) -> Organisation:
@@ -493,15 +665,15 @@ class SQLiteAuthRepository(AbstractAuthRepository):
         return stored
 
     def get_organisation(self, organisation_id: str) -> Optional[Organisation]:
-        row = self._store._connection.execute(
+        row = self._store.fetch_one(
             "SELECT * FROM organisations WHERE organisation_id = ?", (organisation_id,)
-        ).fetchone()
+        )
         return self._org_from_row(row) if row else None
 
     def get_organisation_by_slug(self, slug: str) -> Optional[Organisation]:
-        row = self._store._connection.execute(
+        row = self._store.fetch_one(
             "SELECT * FROM organisations WHERE slug = ?", (slug.strip().lower(),)
-        ).fetchone()
+        )
         return self._org_from_row(row) if row else None
 
     def update_organisation(self, organisation: Organisation) -> Organisation:
@@ -526,14 +698,14 @@ class SQLiteAuthRepository(AbstractAuthRepository):
         from app.auth.models import OrganisationStatus
 
         if active_only:
-            rows = self._store._connection.execute(
+            rows = self._store.fetch_all(
                 "SELECT organisation_id FROM organisations WHERE status = ? ORDER BY organisation_id",
                 (OrganisationStatus.ACTIVE.value,),
-            ).fetchall()
+            )
         else:
-            rows = self._store._connection.execute(
+            rows = self._store.fetch_all(
                 "SELECT organisation_id FROM organisations ORDER BY organisation_id"
-            ).fetchall()
+            )
         return [row[0] for row in rows]
 
     # -- memberships ----------------------------------------------------
@@ -574,17 +746,17 @@ class SQLiteAuthRepository(AbstractAuthRepository):
             return member
 
     def get_membership(self, organisation_id: str, user_id: str) -> Optional[OrganisationMember]:
-        row = self._store._connection.execute(
+        row = self._store.fetch_one(
             "SELECT * FROM organisation_members WHERE organisation_id = ? AND user_id = ?",
             (organisation_id, user_id),
-        ).fetchone()
+        )
         return self._member_from_row(row) if row else None
 
     def _list_memberships(self, clause: str, args: tuple, *, active_only: bool) -> list[OrganisationMember]:
         query = f"SELECT * FROM organisation_members WHERE {clause}"
         if active_only:
             query += " AND status = 'ACTIVE'"
-        rows = self._store._connection.execute(query, args).fetchall()
+        rows = self._store.fetch_all(query, args)
         return [self._member_from_row(row) for row in rows]
 
     def list_memberships_by_user(self, user_id: str, *, active_only: bool = True) -> list[OrganisationMember]:
@@ -639,9 +811,9 @@ class SQLiteAuthRepository(AbstractAuthRepository):
         return session
 
     def get_session_by_token_hash(self, token_hash: str) -> Optional[AuthSession]:
-        row = self._store._connection.execute(
+        row = self._store.fetch_one(
             "SELECT * FROM auth_sessions WHERE token_hash = ?", (token_hash,)
-        ).fetchone()
+        )
         return self._session_from_row(row) if row else None
 
     def revoke_session(self, session_id: str) -> None:
@@ -659,25 +831,55 @@ class SQLiteAuthRepository(AbstractAuthRepository):
             )
             return updated.rowcount
 
+    def prune_sessions(self, before: datetime) -> int:
+        with self._store.transaction() as connection:
+            deleted = connection.execute(
+                "DELETE FROM auth_sessions WHERE expires_at < ? OR revoked_at < ?",
+                (_iso(before), _iso(before)),
+            )
+            return deleted.rowcount
+
     # -- login attempts ----------------------------------------------------
-    def record_login_attempt(self, email: str, *, success: bool) -> None:
+    def record_login_attempt(
+        self, email: str, *, success: bool, ip: Optional[str] = None
+    ) -> None:
         import uuid
 
+        now = self._clock()
         with self._store.transaction() as connection:
             connection.execute(
-                "INSERT INTO auth_login_attempts(attempt_id, email, attempted_at, success)"
-                " VALUES (?, ?, ?, ?)",
-                (str(uuid.uuid4()), normalize_email(email), _iso(self._clock()), 1 if success else 0),
+                "DELETE FROM auth_login_attempts WHERE attempted_at < ?",
+                (_iso(now - timedelta(days=1)),),
+            )
+            connection.execute(
+                "INSERT INTO auth_login_attempts(attempt_id, email, attempted_at, success, ip)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (str(uuid.uuid4()), normalize_email(email), _iso(now), 1 if success else 0, ip),
             )
 
     def count_recent_failures(self, email: str, since: datetime) -> int:
-        row = self._store._connection.execute(
+        row = self._store.fetch_one(
             "SELECT COUNT(*) FROM auth_login_attempts WHERE email = ? AND success = 0 AND attempted_at >= ?",
             (normalize_email(email), _iso(since)),
-        ).fetchone()
+        )
+        return int(row[0])
+
+    def count_recent_failures_by_ip(self, since: datetime, ip: str) -> int:
+        row = self._store.fetch_one(
+            "SELECT COUNT(*) FROM auth_login_attempts WHERE ip = ? AND success = 0 AND attempted_at >= ?",
+            (ip, _iso(since)),
+        )
         return int(row[0])
 
     # -- audit ---------------------------------------------------------------
+    def prune_security_events(self, before: datetime) -> int:
+        with self._store.transaction() as connection:
+            deleted = connection.execute(
+                "DELETE FROM security_events WHERE occurred_at < ?",
+                (_iso(before),),
+            )
+            return deleted.rowcount
+
     def record_event(self, event: SecurityEvent) -> SecurityEvent:
         with self._store.transaction() as connection:
             connection.execute(
@@ -712,5 +914,5 @@ class SQLiteAuthRepository(AbstractAuthRepository):
             query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY occurred_at ASC LIMIT ?"
         args.append(limit)
-        rows = self._store._connection.execute(query, tuple(args)).fetchall()
+        rows = self._store.fetch_all(query, tuple(args))
         return [self._event_from_row(row) for row in rows]

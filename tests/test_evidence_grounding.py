@@ -594,7 +594,7 @@ class TestMigrationAndPersistence:
         )
         # Roll the version marker back to the pre-Stage-37 shape so the
         # genuine migrations run again on reopen.
-        store._connection.execute("DELETE FROM schema_version WHERE version IN (7, 8)")
+        store._connection.execute("DELETE FROM schema_version WHERE version IN (7, 8, 9, 10)")
         store._connection.executescript(
             "DROP TABLE IF EXISTS fact_reviews; DROP TABLE IF EXISTS fact_review_revisions;"
         )

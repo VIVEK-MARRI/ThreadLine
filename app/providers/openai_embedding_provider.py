@@ -66,21 +66,19 @@ class OpenAIEmbeddingProvider(AbstractEmbeddingProvider):
         model:
             Embedding model name. Default: "text-embedding-3-small".
 
-        Raises
-        ------
-        EmbeddingProviderNotConfiguredError
-            If no API key is available.
+        The API key is checked lazily on first use so constructing the
+        provider (e.g. at application import) never crashes startup.
         """
         self._api_key = api_key or os.environ.get("OPENAI_API_KEY")
-        if not self._api_key:
-            raise EmbeddingProviderNotConfiguredError(
-                "OpenAI API key not provided and OPENAI_API_KEY not set in environment"
-            )
         self._model = model
         self._client = None  # Lazy-loaded
 
     def _get_client(self):
         """Lazy-load the OpenAI client."""
+        if not self._api_key:
+            raise EmbeddingProviderNotConfiguredError(
+                "OpenAI API key not provided and OPENAI_API_KEY not set in environment"
+            )
         if self._client is None:
             try:
                 import openai

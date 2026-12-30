@@ -36,16 +36,26 @@ Copy `.env.example` to `.env` and set:
 | Variable | Required | Default | Description |
 |----------|----------|---------|-------------|
 | `SOURCE_REPOSITORY_BACKEND` | **Yes** | `in_memory` | Set to `database` for production |
-| `SOURCE_DATABASE_PATH` | No | `.threadline/threadline.db` | SQLite database file |
+| `SOURCE_DATABASE_PATH` | No | `.threadline/threadline.db` | SQLite database file; set to `/data/threadline.db` in the container |
+| `SEMANTIC_INDEX_BACKEND` | **Yes** | `in_memory` | Set to `persistent` for production so the derived index survives restarts |
+| `SEMANTIC_INDEX_PATH` | No | `.threadline/semantic_index.json` | Derived semantic index file |
 | `BACKGROUND_WORKER_ENABLED` | **Yes** | `false` | Set to `true` for production |
-| `OPENAI_API_KEY` | No | — | Only if using real LLM extraction |
-| `EXTRACTION_PROVIDER` | No | `openai` | `openai` or `fake` |
+| `OPENAI_API_KEY` | No | — | Required only for `openai` extraction / NL / embeddings |
+| `EXTRACTION_PROVIDER` | No | `openai` | `openai` or `fake` (use `fake` when no key is configured) |
 | `NL_PROVIDER` | No | `fake` | `fake` or `openai` (for Ask answers) |
+| `EMBEDDING_PROVIDER` | No | `fake` | `fake` or `openai` |
+| `ACTIVE_EMBEDDING_MODEL` | No | `fake` | Model name/key; `text-embedding-3-small` is used automatically for `openai` |
 | `AUTH_OPEN_BOOTSTRAP` | No | `true` | Set to `false` after first owner is created |
+| `AUTH_PBKDF2_ITERATIONS` | No | `600000` | PBKDF2 iterations (>= 10000; keep production default) |
+| `AUTH_SESSION_RETENTION_DAYS` | No | `30` | Session rows older than this are pruned |
+| `AUTH_SECURITY_EVENT_RETENTION_DAYS` | No | `365` | Security event rows older than this are pruned |
 | `PROACTIVE_INTELLIGENCE_ENABLED` | No | `false` | Recurring org scans (Stage 34); enable explicitly |
 | `PROACTIVE_INTELLIGENCE_INTERVAL_SECONDS` | No | `3600.0` | Seconds between scan ticks; must be > 0 |
 | `QUERY_RATE_LIMIT_REQUESTS` | No | `60` | Per-user query quota per window (Stage 34) |
 | `QUERY_RATE_LIMIT_WINDOW_SECONDS` | No | `60.0` | Rate-limit window; must be > 0 |
+| `EXTRACTION_RATE_LIMIT_REQUESTS` | No | `60` | Per-user extraction quota per window |
+| `EXTRACTION_RATE_LIMIT_WINDOW_SECONDS` | No | `60.0` | Extraction rate-limit window; must be > 0 |
+| `TRUST_PROXY_HEADERS` | No | `false` | Set `true` only behind a proxy that overwrites `X-Forwarded-For` |
 
 No JWT signing secret is required — sessions are opaque server-side tokens (only hashes stored).
 
@@ -70,6 +80,7 @@ cd ..
 cp .env.example .env
 # Edit .env:
 #   SOURCE_REPOSITORY_BACKEND=database
+#   SEMANTIC_INDEX_BACKEND=persistent
 #   BACKGROUND_WORKER_ENABLED=true
 #   AUTH_OPEN_BOOTSTRAP=true  (temporary — for first boot only)
 ```
@@ -82,7 +93,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 The backend:
 - Creates `.threadline/threadline.db` on first start
-- Runs idempotent schema migrations (versions 1–6)
+- Runs idempotent schema migrations (versions 1–9)
 - Starts the background worker when `BACKGROUND_WORKER_ENABLED=true`
 - Exposes `/health` for liveness checks
 
@@ -213,8 +224,9 @@ distributed coordination is claimed.
 
 `POST /api/v1/query` and `POST /api/v1/query/evidence` share one
 per-authenticated-user sliding window (`QUERY_RATE_LIMIT_REQUESTS` per
-`QUERY_RATE_LIMIT_WINDOW_SECONDS`; anonymous bootstrap callers fall back
-to client IP). Over-quota requests receive HTTP 429 with a machine-readable
+`QUERY_RATE_LIMIT_WINDOW_SECONDS`), and `POST /api/v1/meetings/{id}/extract`
+has a separate window (`EXTRACTION_RATE_LIMIT_*`); anonymous bootstrap callers
+fall back to client IP (from `X-Forwarded-For` only when `TRUST_PROXY_HEADERS=true`). Over-quota requests receive HTTP 429 with a machine-readable
 `{"error": "rate_limited", ...}` body and a `Retry-After` header. Login's
 per-email throttle is a separate, unchanged mechanism. Limitation: each
 process enforces its own window — this is overload protection for the
@@ -231,6 +243,6 @@ safe rejection. No guessed answers are ever generated.
 
 The default suite is network-free. Real provider calls run only with
 `RUN_LIVE_OPENAI_TESTS=true` **and** a configured `OPENAI_API_KEY`, and
-assert structure only (never model output text). No live-provider CI job
-exists (no repository secrets are configured); do not claim live coverage
-from ordinary CI.
+assert structure only (never model output text). Ordinary CI never calls a
+live model; a maintainer can trigger `.github/workflows/evaluation.yml`
+manually when `OPENAI_API_KEY` is configured as a repository secret.

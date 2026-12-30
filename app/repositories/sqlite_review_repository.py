@@ -77,10 +77,10 @@ class SQLiteFactReviewRepository(AbstractFactReviewRepository):
     # -- state ------------------------------------------------------------
 
     def get_state(self, fact_id: str) -> Optional[ReviewState]:
-        row = self._store._connection.execute(
+        row = self._store.fetch_one(
             "SELECT * FROM fact_reviews WHERE fact_id = ? ORDER BY organisation_id LIMIT 1",
             (fact_id,),
-        ).fetchone()
+        )
         return _row_to_state(row) if row else None
 
     def list_states(
@@ -109,13 +109,42 @@ class SQLiteFactReviewRepository(AbstractFactReviewRepository):
             args.append(fact_type)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         args.extend([limit, offset])
-        rows = self._store._connection.execute(
+        rows = self._store.fetch_all(
             "SELECT * FROM fact_reviews"
             + where
             + " ORDER BY meeting_id, fact_type, fact_id LIMIT ? OFFSET ?",
             args,
-        ).fetchall()
+        )
         return [_row_to_state(row) for row in rows]
+
+    def count_states(
+        self,
+        *,
+        meeting_id: Optional[str] = None,
+        organisation_id: Optional[str] = None,
+        status: Optional[str] = None,
+        fact_type: Optional[str] = None,
+    ) -> int:
+        clauses: list[str] = []
+        args: list = []
+        if meeting_id is not None:
+            clauses.append("meeting_id = ?")
+            args.append(meeting_id)
+        if organisation_id is not None:
+            clauses.append("organisation_id = ?")
+            args.append(organisation_id)
+        if status is not None:
+            clauses.append("status = ?")
+            args.append(status)
+        if fact_type is not None:
+            clauses.append("fact_type = ?")
+            args.append(fact_type)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        row = self._store.fetch_one(
+            "SELECT COUNT(*) FROM fact_reviews" + where,
+            tuple(args),
+        )
+        return int(row[0]) if row else 0
 
     # -- revisions --------------------------------------------------------
 
@@ -124,18 +153,18 @@ class SQLiteFactReviewRepository(AbstractFactReviewRepository):
             self._insert_revision(connection, revision)
 
     def list_revisions(self, fact_id: str) -> list[ReviewRevision]:
-        rows = self._store._connection.execute(
+        rows = self._store.fetch_all(
             "SELECT * FROM fact_review_revisions WHERE fact_id = ? "
             "ORDER BY organisation_id, sequence",
             (fact_id,),
-        ).fetchall()
+        )
         return [_row_to_revision(row) for row in rows]
 
     def get_revision(self, revision_id: str) -> Optional[ReviewRevision]:
-        row = self._store._connection.execute(
+        row = self._store.fetch_one(
             "SELECT * FROM fact_review_revisions WHERE revision_id = ?",
             (revision_id,),
-        ).fetchone()
+        )
         return _row_to_revision(row) if row else None
 
     # -- atomic write -----------------------------------------------------

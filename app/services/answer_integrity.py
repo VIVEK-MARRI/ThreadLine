@@ -57,8 +57,9 @@ UNCITED_ANSWER_MESSAGE = (
 #: ThreadLine evidence identifiers are 12 lowercase hex characters
 #: (see app.models.natural_language._make_evidence_id).  A bracketed token
 #: of exactly this shape is a citation marker; nothing else is.
-_EVIDENCE_ID_PATTERN = re.compile(r"\b[0-9a-f]{12}\b")
-_CITATION_MARKER_PATTERN = re.compile(r"\[([0-9a-f]{12})\]")
+_CITATION_MARKER_PATTERN = re.compile(
+    r"(?P<before>[ \t]?)\[(?P<id>[0-9a-f]{12})\](?P<after>[ \t]?)"
+)
 
 #: Process-local, privacy-safe counters.  No question, answer or evidence
 #: content is ever recorded — only outcomes and reason codes.
@@ -134,16 +135,16 @@ def strip_unsupported_citation_markers(
     valid = set(valid_citation_ids)
 
     def replace(match: re.Match[str]) -> str:
-        identifier = match.group(1)
-        return match.group(0) if identifier in valid else ""
+        identifier = match.group("id")
+        if identifier in valid:
+            return match.group(0)
+        # Collapse a doubled space only where this marker was removed; never
+        # rewrite legitimate spacing elsewhere in the answer.
+        before, after = match.group("before"), match.group("after")
+        return " " if before and after else ""
 
     cleaned = _CITATION_MARKER_PATTERN.sub(replace, answer_text)
-    if cleaned == answer_text:
-        return answer_text
-    # Remove a marker that was left empty, together with the space it
-    # created, so the sentence does not gain a double gap.
-    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
-    return cleaned.strip()
+    return cleaned.strip() if cleaned != answer_text else answer_text
 
 
 def validate_answer_integrity(
@@ -189,7 +190,9 @@ def validate_answer_integrity(
     if provider_answer.insufficient_evidence:
         _record_outcome(True, AbstentionReason.PROVIDER_MARKED_INSUFFICIENT)
         return AnswerIntegrityResult(
-            answer_text=provider_answer.answer_text,
+            answer_text=strip_unsupported_citation_markers(
+                provider_answer.answer_text, valid_citations
+            ),
             cited_evidence_ids=valid_citations,
             insufficient_evidence=True,
             abstention_reason=AbstentionReason.PROVIDER_MARKED_INSUFFICIENT,

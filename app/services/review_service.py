@@ -14,7 +14,7 @@ State machine
     edited    --confirm-->  confirmed
     edited    --reject-->   rejected
     rejected  --confirm-->  confirmed      (a reviewer may reverse a rejection)
-    rejected  --edit-->     edited
+    rejected  --edit-->     <refused>      (a rejected fact cannot be edited)
     confirmed --confirm-->  confirmed     (no-op: no new revision)
     rejected  --reject-->   rejected       (no-op: no new revision)
 
@@ -328,7 +328,16 @@ class FactReviewService:
                     source_revision=int(result.source_revision or 1),
                     created_at=now,
                 )
-                self._reviews.apply_review(state, revision, expected_version=0)
+                try:
+                    self._reviews.apply_review(state, revision, expected_version=0)
+                except StaleReviewWriteError:
+                    # Another reader materialised the same proposed fact
+                    # between our get_state and apply_review; that write is
+                    # authoritative and idempotent materialisation succeeds.
+                    concurrent = self._reviews.get_state(fact_id)
+                    if concurrent is None:
+                        raise
+                    state = concurrent
             states.append(state)
         return states
 
@@ -487,6 +496,23 @@ class FactReviewService:
             limit=limit,
             offset=offset,
         )
+
+    def count_reviewable_facts(
+        self,
+        meeting_id: str,
+        *,
+        status: Optional[str] = None,
+        fact_type: Optional[str] = None,
+    ) -> int:
+        """Return exact count without materialising or listing fact states."""
+        count_method = getattr(self._reviews, "count_states", None)
+        if callable(count_method):
+            return int(count_method(
+                meeting_id=meeting_id,
+                status=status,
+                fact_type=fact_type,
+            ))
+        return len(self.ensure_states(meeting_id))
 
     def get_fact(self, fact_id: str) -> ReviewState:
         """Return one fact's review state."""
@@ -651,6 +677,7 @@ class FactReviewService:
         reason: Optional[str] = None,
         *,
         expected_versions: Optional[dict[str, int]] = None,
+        meeting_id: Optional[str] = None,
     ) -> BulkReviewResult:
         """Confirm a set of facts.
 
@@ -704,6 +731,14 @@ class FactReviewService:
                 except ReviewConflictError as exc:
                     result.skipped.append({"fact_id": fact_id, "reason": str(exc)})
                     continue
+            if meeting_id is not None and state.meeting_id != meeting_id:
+                result.skipped.append(
+                    {
+                        "fact_id": fact_id,
+                        "reason": "fact does not belong to this meeting",
+                    }
+                )
+                continue
             if state.status == ReviewStatus.CONFIRMED:
                 result.skipped.append(
                     {"fact_id": fact_id, "reason": "already confirmed"}

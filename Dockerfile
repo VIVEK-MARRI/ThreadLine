@@ -1,15 +1,15 @@
 # ThreadLine API — production image (Railway / Fly / any container host).
 #
-# Builds the frontend bundle into the image for hosts that serve it
-# separately (object storage, CDN, or a static service proxying /api/*
-# to this container). The API itself serves /api/* and /health only.
+# Builds the frontend bundle into the image: the API serves /api/*, /health,
+# /assets/*, and the SPA shell with a client-side route fallback, so the
+# single container can host the full application behind a reverse proxy.
 #
 # Required runtime env (see DEPLOYMENT.md):
 #   SOURCE_REPOSITORY_BACKEND=database
+#   SEMANTIC_INDEX_BACKEND=persistent
 #   BACKGROUND_WORKER_ENABLED=true
 #   AUTH_OPEN_BOOTSTRAP=true (first boot only, then false)
-# Mount a persistent volume at /data and set
-#   SOURCE_DATABASE_PATH=/data/threadline.db
+# Mount a persistent volume at /data (SOURCE_DATABASE_PATH defaults there).
 
 # ---- Frontend build ----
 FROM node:22-slim AS frontend

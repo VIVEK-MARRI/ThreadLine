@@ -51,6 +51,18 @@ class AbstractFactReviewRepository(ABC):
         ...
 
     @abstractmethod
+    def count_states(
+        self,
+        *,
+        meeting_id: Optional[str] = None,
+        organisation_id: Optional[str] = None,
+        status: Optional[str] = None,
+        fact_type: Optional[str] = None,
+    ) -> int:
+        """Return the exact number of review states matching the filters."""
+        ...
+
+    @abstractmethod
     def append_revision(self, revision: ReviewRevision) -> None:
         """Append one revision to a fact's history. Never overwrites."""
         ...
@@ -125,6 +137,23 @@ class InMemoryFactReviewRepository(AbstractFactReviewRepository):
         ]
         rows.sort(key=lambda state: (state.meeting_id, state.fact_type, state.fact_id))
         return rows[offset : offset + limit]
+
+    def count_states(
+        self,
+        *,
+        meeting_id: Optional[str] = None,
+        organisation_id: Optional[str] = None,
+        status: Optional[str] = None,
+        fact_type: Optional[str] = None,
+    ) -> int:
+        return sum(
+            1
+            for state in self._states.values()
+            if (meeting_id is None or state.meeting_id == meeting_id)
+            and (organisation_id is None or state.organisation_id == organisation_id)
+            and (status is None or state.status.value == status)
+            and (fact_type is None or state.fact_type == fact_type)
+        )
 
     def append_revision(self, revision: ReviewRevision) -> None:
         self._revisions.setdefault(revision.fact_id, []).append(revision)

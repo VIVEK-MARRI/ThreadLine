@@ -44,8 +44,9 @@ export function MeetingDetailPage(): React.JSX.Element {
     mutationFn: () => meetingsApi.extract(meetingId),
     onSuccess: () => {
       if (organisationId) {
-        void queryClient.invalidateQueries({ queryKey: ["tl", organisationId, "meeting", meetingId] });
-        void queryClient.invalidateQueries({ queryKey: ["tl", organisationId, "meetings"] });
+        // Reprocessing can change derived intelligence, not just the meeting
+        // and its extraction; invalidate the tenant's read caches too.
+        void queryClient.invalidateQueries({ queryKey: ["tl", organisationId] });
       }
       setNotice("Reprocessing started. Fresh facts will appear as the worker finishes.");
       toast({ title: "Extraction refresh queued" });

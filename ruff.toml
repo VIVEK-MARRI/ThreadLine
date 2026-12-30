@@ -9,7 +9,7 @@
 #   Locally: python -m pip install ruff==0.16.7
 #
 # Local command:
-#   python -m ruff check app scripts tests
+#   python -m ruff check app scripts tests evals
 #
 # Rule selection:
 #   E9  - syntax/IO errors that break execution

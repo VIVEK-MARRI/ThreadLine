@@ -236,19 +236,24 @@ class InMemoryBackgroundJobRepository(AbstractBackgroundJobRepository):
 
     def recover_stale(self) -> list[BackgroundJob]:
         now = self._clock()
+        stale = [
+            job for job in self._jobs.values()
+            if job.status == BackgroundJobStatus.RUNNING
+            and job.lease_until and job.lease_until <= now
+        ]
         recovered = []
-        with self._lock:
-            for job in self._jobs.values():
-                if job.status == BackgroundJobStatus.RUNNING and job.lease_until and job.lease_until <= now:
-                    if job.attempts < job.max_attempts:
-                        job.status = BackgroundJobStatus.RETRY_WAITING
-                        job.next_retry_at = now
-                        job.worker_id = None
-                        job.lease_until = None
-                    else:
-                        job.status = BackgroundJobStatus.FAILED
-                        job.completed_at = now
-                    recovered.append(job)
+        for job in stale:
+            if job.attempts < job.max_attempts:
+                recovered.append(self.transition(
+                    job.job_id, BackgroundJobStatus.RETRY_WAITING,
+                    next_retry_at=now, worker_id=None, lease_until=None,
+                ))
+            else:
+                recovered.append(self.transition(
+                    job.job_id, BackgroundJobStatus.FAILED,
+                    last_error="lease expired", error_type="TRANSIENT",
+                    worker_id=None,
+                ))
         return recovered
 
     def cancel(self, job_id: str) -> BackgroundJob:
@@ -312,7 +317,7 @@ class SQLiteBackgroundJobRepository(AbstractBackgroundJobRepository):
             return self._from_row(row)
 
     def get(self, job_id: str) -> Optional[BackgroundJob]:
-        row = self._store._connection.execute("SELECT * FROM background_jobs WHERE job_id = ?", (job_id,)).fetchone()
+        row = self._store.fetch_one("SELECT * FROM background_jobs WHERE job_id = ?", (job_id,))
         return self._from_row(row) if row else None
 
     def claim(self, job_id: str, worker_id: str, lease_seconds: int) -> Optional[BackgroundJob]:
@@ -450,5 +455,5 @@ class SQLiteBackgroundJobRepository(AbstractBackgroundJobRepository):
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY job_id"
-        rows = self._store._connection.execute(query, tuple(args)).fetchall()
+        rows = self._store.fetch_all(query, tuple(args))
         return [self._from_row(row) for row in rows]

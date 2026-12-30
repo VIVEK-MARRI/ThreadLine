@@ -17,7 +17,8 @@
   /* Muted body text must stay readable: this value holds ≥ 4.5:1 contrast on
    * paper, surface, and sunken backgrounds (verified by axe in e2e). */
   --tl-ink-muted: #6b6357;
-  --tl-ink-faint: #b3aa99;
+  /* Faint labels/icons still meet 4.5:1 on white, paper, and sunken surfaces. */
+  --tl-ink-faint: #736a5c;
   --tl-line: #e4ddcd;
   --tl-line-strong: #d3c9b2;
 

@@ -296,7 +296,8 @@ class ThresholdResolutionPolicy(AbstractResolutionPolicy):
         # ------------------------------------------------------------------
         # CASE C — High enough score but margin is too small.
         # ------------------------------------------------------------------
-        assert margin is not None  # second is not None → margin is not None
+        if margin is None:
+            raise RuntimeError("resolution margin is missing for a two-candidate decision")
         if margin < self._ambiguity_margin:
             logger.info(
                 "ThresholdResolutionPolicy: mention %s — CASE C: "

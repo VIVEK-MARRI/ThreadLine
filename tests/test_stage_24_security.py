@@ -715,6 +715,7 @@ def test_s24_migration_v4_to_v5_preserves_data_in_bootstrap_org(tmp_path):
     seed._connection.executescript(
         """
         DROP INDEX IF EXISTS idx_meetings_org;
+        DROP INDEX IF EXISTS idx_meetings_org_id;
         DROP INDEX IF EXISTS idx_entities_org_name;
         DROP INDEX IF EXISTS idx_mentions_org_meeting;
         DROP INDEX IF EXISTS idx_mentions_org_entity;
@@ -722,6 +723,8 @@ def test_s24_migration_v4_to_v5_preserves_data_in_bootstrap_org(tmp_path):
         DROP INDEX IF EXISTS idx_dependencies_org_target;
         DROP INDEX IF EXISTS idx_dependencies_org_meeting;
         DROP INDEX IF EXISTS idx_jobs_org_status;
+        DROP TABLE IF EXISTS fact_review_revisions;
+        DROP TABLE IF EXISTS fact_reviews;
         ALTER TABLE meetings DROP COLUMN organisation_id;
         ALTER TABLE extraction_results DROP COLUMN organisation_id;
         ALTER TABLE entities DROP COLUMN organisation_id;
@@ -735,9 +738,7 @@ def test_s24_migration_v4_to_v5_preserves_data_in_bootstrap_org(tmp_path):
         DROP TABLE security_events;
         DROP TABLE users;
         DROP TABLE organisations;
-            DROP TABLE IF EXISTS fact_reviews;
-            DROP TABLE IF EXISTS fact_review_revisions;
-            DELETE FROM schema_version WHERE version IN (5, 6, 7, 8);
+            DELETE FROM schema_version WHERE version IN (5, 6, 7, 8, 9, 10);
             """
     )
     seed._connection.commit()

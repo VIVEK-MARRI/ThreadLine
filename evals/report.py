@@ -37,6 +37,7 @@ PLUMBING_ONLY_BANNER = "PLUMBING ONLY — NOT A MODEL-QUALITY RESULT"
 LIVE_RUN_BANNER = "LIVE RUN — real provider output"
 
 REQUIRED_REPORT_KEYS = (
+    "banner",
     "report_version",
     "evaluation",
     "run_kind",
@@ -213,6 +214,10 @@ def validate_report(report: dict) -> None:
     if report["failed"] and report["complete"]:
         raise ReportValidationError(
             "a run with failed samples must not be marked complete"
+        )
+    if report["failed"] and report["headline_available"]:
+        raise ReportValidationError(
+            "a run with failed samples must not publish headline metrics"
         )
     if not report["complete"] and not report["incomplete_reason"]:
         raise ReportValidationError(

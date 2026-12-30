@@ -138,18 +138,17 @@ the evidence is immutable.
 
 ## Verified Baseline
 
-Last verified: Stage 35.5 (baseline recovery) on Windows, Python 3.13.5 venv,
+Last verified: final audit remediation on Windows, Python 3.13.5 venv,
 Node 22.13.1. Re-run these before claiming a stage is green; do not assume a
 previous run's numbers still hold.
 
 | Check | Command | Verified result |
 |---|---|---|
-| Backend suite | `python -m pytest -q` | 1002 passed, 4 skipped |
-| Backend coverage | `python -m pytest -q --cov=app --cov-report=term` | 90% (8085 statements, 788 missed) |
+| Backend suite | `python -m pytest -q` | 1403 passed, 6 skipped |
 | Frontend typecheck | `cd frontend && npx tsc --noEmit` | clean, exit 0 |
-| Frontend unit tests | `cd frontend && npm test` | 216 passed (26 files) |
+| Frontend unit tests | `cd frontend && npm test` | 247 passed (27 files) |
 | Frontend build | `cd frontend && npm run build` | clean, exit 0 |
-| Browser E2E | `cd frontend && npm run test:e2e` | 51 passed (Chromium) |
+| Browser E2E | `cd frontend && npm run test:e2e` | 55 passed (Chromium) |
 | Lint | `python -m ruff check app scripts tests evals` | clean, exit 0 |
 
 Environment notes that affect how these commands run:
@@ -184,12 +183,9 @@ which rules apply.
 - Ruff is not listed in `requirements.txt`: it is a development tool, not a
   runtime dependency, and adding it would install it into the production
   Docker image. The CI job installs it directly.
-- `ruff format --check` is NOT part of the gate. It currently crashes (ruff
-  0.16.7 panic, exit 101) on four files that contain stray lone-CR line
-  endings: `app/models/correlation.py` (line 130), `app/schemas/correlation.py`
-  (line 167), `app/services/correlation_service.py` (line 180),
-  `tests/test_correlation.py` (lines 141, 289, 589, 744). Normalising those
-  line endings resolves the crash. Formatting is out of scope until then.
+- `ruff format --check` is not part of the repository gate. Any lone-CR
+  formatting issue is resolved by normalising the affected file rather than
+  treating format checking as a lint gate.
 - The venv runs Python 3.13.5 while CI pins 3.12. Both are supported; note
   the difference when a check behaves differently across environments.
 

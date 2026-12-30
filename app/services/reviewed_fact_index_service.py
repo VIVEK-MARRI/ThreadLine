@@ -146,8 +146,14 @@ def _decode_cursor(cursor: Optional[str]) -> tuple[Optional[str], Optional[str]]
         return None, None
     if not isinstance(cursor, str) or not cursor.strip():
         raise ValueError("cursor is not a valid continuation token")
+    if cursor != cursor.strip():
+        raise ValueError("cursor is not a valid continuation token")
     try:
-        raw = base64.b64decode(cursor.encode("ascii"), altchars=b"-_", validate=True)
+        encoded = cursor.encode("ascii")
+        raw = base64.b64decode(encoded, altchars=b"-_", validate=True)
+        canonical = base64.urlsafe_b64encode(raw).decode("ascii")
+        if canonical != cursor:
+            raise ValueError("cursor is not canonical base64")
         key = json.loads(raw.decode("utf-8"))
     except (UnicodeEncodeError, ValueError, json.JSONDecodeError, binascii.Error) as exc:
         raise ValueError("cursor is not a valid continuation token") from exc
@@ -156,10 +162,19 @@ def _decode_cursor(cursor: Optional[str]) -> tuple[Optional[str], Optional[str]]
     date, meeting_id = key["d"], key["i"]
     if not isinstance(date, str) or not isinstance(meeting_id, str):
         raise ValueError("cursor is not a valid continuation token")
+    if not meeting_id:
+        raise ValueError("cursor is not a valid continuation token")
     try:
-        datetime.fromisoformat(date)
+        parsed = datetime.fromisoformat(date)
     except ValueError as exc:
         raise ValueError("cursor is not a valid continuation token") from exc
+    if parsed.isoformat() != date:
+        raise ValueError("cursor is not a valid continuation token")
+    canonical_key = json.dumps(
+        {"d": date, "i": meeting_id}, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    if raw != canonical_key:
+        raise ValueError("cursor is not a valid continuation token")
     return date, meeting_id
 
 
@@ -231,7 +246,7 @@ class ReviewedFactIndexService:
 
         # 1. Remove records that are no longer permitted, plus obsolete
         #    duplicates under inactive model/version keys.
-        for record in self._reviewed_fact_records(meeting_id):
+        for record in self._reviewed_fact_records(meeting_id, desired_ids):
             not_desired = record.evidence_id not in desired_ids
             inactive_key = (
                 getattr(record, "embedding_model", None)
@@ -343,7 +358,11 @@ class ReviewedFactIndexService:
 
     # -- internals ---------------------------------------------------------
 
-    def _reviewed_fact_records(self, meeting_id: str) -> list:
+    def _reviewed_fact_records(
+        self,
+        meeting_id: str,
+        desired_ids: Optional[set[str]] = None,
+    ) -> list:
         """The meeting's indexed reviewed-fact records, under every key.
 
         Discovery spans all embedding models and representation versions
@@ -356,7 +375,14 @@ class ReviewedFactIndexService:
         return [
             record
             for record in records
-            if getattr(record, "meeting_id", None) == meeting_id
+            if (
+                getattr(record, "meeting_id", None) == meeting_id
+                or (
+                    getattr(record, "meeting_id", None) is None
+                    and desired_ids is not None
+                    and getattr(record, "evidence_id", None) in desired_ids
+                )
+            )
             and is_reviewed_fact_record(record)
         ]
 

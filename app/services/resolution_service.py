@@ -164,11 +164,12 @@ class ResolutionService:
         if decision.outcome == ResolutionOutcome.RESOLVED:
             # Invariant 7: the selected entity must be in the candidate list.
             candidate_ids = {sc.entity_id for sc in scored_candidates}
-            assert decision.selected_entity_id in candidate_ids, (
-                f"Resolution invariant violated: selected entity "
-                f"'{decision.selected_entity_id}' is not in the scored candidate list "
-                f"{candidate_ids} for mention '{mention_id}'."
-            )
+            if decision.selected_entity_id not in candidate_ids:
+                raise RuntimeError(
+                    f"Resolution invariant violated: selected entity "
+                    f"'{decision.selected_entity_id}' is not in the scored candidate list "
+                    f"{candidate_ids} for mention '{mention_id}'."
+                )
 
             updated_mention = mention.model_copy(
                 update={

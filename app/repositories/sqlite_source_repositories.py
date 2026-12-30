@@ -21,11 +21,14 @@ def _dump(model) -> str:
     return json.dumps(model.model_dump(mode="json"), sort_keys=True)
 
 
-def _guard_derived_revision(connection, meeting_id, incoming_revision, *, kind: str) -> None:
-    """Enforce exact source-revision equality for derived writes.
+def _guard_derived_revision(
+    connection, organisation_id: str, meeting_id, incoming_revision, *, kind: str
+) -> None:
+    """Enforce tenant ownership and exact source-revision equality for writes.
 
     Derived state may only be written against the exact authoritative source
-    revision of its meeting.  Both directions are rejected:
+    revision of its meeting, and only by the organisation that owns the
+    meeting.  Both revision directions are rejected:
       - incoming < current  -> StaleJobOwnershipError (stale worker writing old data)
       - incoming > current  -> FutureRevisionError  (fabricated future revision
                                that would masquerade as current later)
@@ -33,11 +36,18 @@ def _guard_derived_revision(connection, meeting_id, incoming_revision, *, kind: 
     historical behaviour of callers that register derived rows independently.
     """
     row = connection.execute(
-        "SELECT source_revision FROM meetings WHERE meeting_id = ?",
+        "SELECT source_revision, organisation_id FROM meetings WHERE meeting_id = ?",
         (meeting_id,),
     ).fetchone()
     if row is None:
         return
+    if row["organisation_id"] != organisation_id:
+        from app.repositories.scoped_repositories import TenantScopeMismatchError
+
+        raise TenantScopeMismatchError(
+            f"refusing {kind} write for meeting {meeting_id}: "
+            "meeting belongs to another organisation"
+        )
     current_rev = int(row["source_revision"] or 1)
     incoming = int(incoming_revision or 1)
     if incoming < current_rev:
@@ -63,10 +73,17 @@ class SQLiteMeetingRepository(AbstractMeetingRepository):
     def save(self, meeting: Meeting) -> None:
         with self._store.transaction() as connection:
             row = connection.execute(
-                "SELECT source_revision, payload FROM meetings WHERE meeting_id = ?",
+                "SELECT source_revision, payload, organisation_id FROM meetings WHERE meeting_id = ?",
                 (meeting.meeting_id,),
             ).fetchone()
             if row is not None:
+                if row["organisation_id"] != meeting.organisation_id:
+                    from app.repositories.scoped_repositories import TenantScopeMismatchError
+
+                    raise TenantScopeMismatchError(
+                        f"refusing source write for {meeting.meeting_id}: "
+                        "meeting belongs to another organisation"
+                    )
                 current_rev = int(row["source_revision"] or 1)
                 if int(meeting.source_revision) < current_rev:
                     from app.repositories.background_job_repository import StaleJobOwnershipError
@@ -90,17 +107,24 @@ class SQLiteMeetingRepository(AbstractMeetingRepository):
                     )
             connection.execute(
                 "INSERT INTO meetings(meeting_id, meeting_date, source_revision, payload, organisation_id) VALUES (?, ?, ?, ?, ?) "
-                "ON CONFLICT(meeting_id) DO UPDATE SET meeting_date=excluded.meeting_date, source_revision=excluded.source_revision, payload=excluded.payload, organisation_id=excluded.organisation_id",
+                "ON CONFLICT(meeting_id) DO UPDATE SET meeting_date=excluded.meeting_date, source_revision=excluded.source_revision, payload=excluded.payload",
                 (meeting.meeting_id, meeting.meeting_date.isoformat(), meeting.source_revision, _dump(meeting), meeting.organisation_id),
             )
 
     def save_and_enqueue(self, meeting: Meeting, job: BackgroundJob) -> None:
         with self._store.transaction() as connection:
             row = connection.execute(
-                "SELECT source_revision, payload FROM meetings WHERE meeting_id = ?",
+                "SELECT source_revision, payload, organisation_id FROM meetings WHERE meeting_id = ?",
                 (meeting.meeting_id,),
             ).fetchone()
             if row is not None:
+                if row["organisation_id"] != meeting.organisation_id:
+                    from app.repositories.scoped_repositories import TenantScopeMismatchError
+
+                    raise TenantScopeMismatchError(
+                        f"refusing source write for {meeting.meeting_id}: "
+                        "meeting belongs to another organisation"
+                    )
                 current_rev = int(row["source_revision"] or 1)
                 if int(meeting.source_revision) < current_rev:
                     from app.repositories.background_job_repository import StaleJobOwnershipError
@@ -119,7 +143,7 @@ class SQLiteMeetingRepository(AbstractMeetingRepository):
                     )
             connection.execute(
                 "INSERT INTO meetings(meeting_id, meeting_date, source_revision, payload, organisation_id) VALUES (?, ?, ?, ?, ?) "
-                "ON CONFLICT(meeting_id) DO UPDATE SET meeting_date=excluded.meeting_date, source_revision=excluded.source_revision, payload=excluded.payload, organisation_id=excluded.organisation_id",
+                "ON CONFLICT(meeting_id) DO UPDATE SET meeting_date=excluded.meeting_date, source_revision=excluded.source_revision, payload=excluded.payload",
                 (meeting.meeting_id, meeting.meeting_date.isoformat(), meeting.source_revision, _dump(meeting), meeting.organisation_id),
             )
             connection.execute(
@@ -133,9 +157,9 @@ class SQLiteMeetingRepository(AbstractMeetingRepository):
             )
 
     def get_by_id(self, meeting_id: str) -> Optional[Meeting]:
-        row = self._store._connection.execute(
+        row = self._store.fetch_one(
             "SELECT payload FROM meetings WHERE meeting_id = ?", (meeting_id,)
-        ).fetchone()
+        )
         return Meeting.model_validate_json(row[0]) if row else None
 
     def list_meetings(
@@ -166,7 +190,7 @@ class SQLiteMeetingRepository(AbstractMeetingRepository):
         if limit is not None:
             query += " LIMIT ?"
             args.append(max(0, limit))
-        rows = self._store._connection.execute(query, tuple(args)).fetchall()
+        rows = self._store.fetch_all(query, tuple(args))
         return [Meeting.model_validate_json(row[0]) for row in rows]
 
 
@@ -176,17 +200,17 @@ class SQLiteExtractionRepository(AbstractExtractionRepository):
 
     def save(self, result: ExtractionResult) -> None:
         with self._store.transaction() as connection:
-            _guard_derived_revision(connection, result.meeting_id, result.source_revision, kind="extraction")
+            _guard_derived_revision(connection, result.organisation_id, result.meeting_id, result.source_revision, kind="extraction")
             connection.execute(
                 "INSERT INTO extraction_results(meeting_id, extracted_at, payload, source_revision, organisation_id) VALUES (?, ?, ?, ?, ?) "
-                "ON CONFLICT(meeting_id) DO UPDATE SET extracted_at=excluded.extracted_at, payload=excluded.payload, source_revision=excluded.source_revision, organisation_id=excluded.organisation_id",
+                "ON CONFLICT(meeting_id) DO UPDATE SET extracted_at=excluded.extracted_at, payload=excluded.payload, source_revision=excluded.source_revision",
                 (result.meeting_id, result.extracted_at.isoformat(), _dump(result), result.source_revision, result.organisation_id),
             )
 
     def get_by_meeting_id(self, meeting_id: str) -> Optional[ExtractionResult]:
-        row = self._store._connection.execute(
+        row = self._store.fetch_one(
             "SELECT payload FROM extraction_results WHERE meeting_id = ?", (meeting_id,)
-        ).fetchone()
+        )
         return ExtractionResult.model_validate_json(row[0]) if row else None
 
 
@@ -198,28 +222,28 @@ class SQLiteEntityRepository(AbstractEntityRepository):
         with self._store.transaction() as connection:
             connection.execute(
                 "INSERT INTO entities(entity_id, entity_type, canonical_name, payload, organisation_id) VALUES (?, ?, ?, ?, ?) "
-                "ON CONFLICT(entity_id) DO UPDATE SET entity_type=excluded.entity_type, canonical_name=excluded.canonical_name, payload=excluded.payload, organisation_id=excluded.organisation_id",
+                "ON CONFLICT(entity_id) DO UPDATE SET entity_type=excluded.entity_type, canonical_name=excluded.canonical_name, payload=excluded.payload",
                 (entity.entity_id, entity.entity_type.value, entity.canonical_name, _dump(entity), entity.organisation_id),
             )
 
     def get_by_id(self, entity_id: str) -> Optional[CanonicalEntity]:
-        row = self._store._connection.execute(
+        row = self._store.fetch_one(
             "SELECT payload FROM entities WHERE entity_id = ?", (entity_id,)
-        ).fetchone()
+        )
         return CanonicalEntity.model_validate_json(row[0]) if row else None
 
     def find_by_canonical_name(self, name: str, entity_type: EntityType, organisation_id: Optional[str] = None) -> Optional[CanonicalEntity]:
         target = _normalize(name)
         if organisation_id is None:
-            rows = self._store._connection.execute(
+            rows = self._store.fetch_all(
                 "SELECT payload FROM entities WHERE entity_type = ? ORDER BY entity_id",
                 (entity_type.value,),
-            ).fetchall()
+            )
         else:
-            rows = self._store._connection.execute(
+            rows = self._store.fetch_all(
                 "SELECT payload FROM entities WHERE entity_type = ? AND organisation_id = ? ORDER BY entity_id",
                 (entity_type.value, organisation_id),
-            ).fetchall()
+            )
         for row in rows:
             entity = CanonicalEntity.model_validate_json(row[0])
             if _normalize(entity.canonical_name) == target or any(
@@ -241,7 +265,7 @@ class SQLiteEntityRepository(AbstractEntityRepository):
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY entity_id"
-        rows = self._store._connection.execute(query, tuple(args)).fetchall()
+        rows = self._store.fetch_all(query, tuple(args))
         return [CanonicalEntity.model_validate_json(row[0]) for row in rows]
 
     def add_alias(self, entity_id: str, alias: str) -> Optional[CanonicalEntity]:
@@ -259,41 +283,41 @@ class SQLiteMentionRepository(AbstractMentionRepository):
 
     def create(self, mention: EntityMention) -> None:
         with self._store.transaction() as connection:
-            _guard_derived_revision(connection, mention.meeting_id, mention.source_revision, kind="mention")
+            _guard_derived_revision(connection, mention.organisation_id, mention.meeting_id, mention.source_revision, kind="mention")
             connection.execute(
                 "INSERT INTO entity_mentions(mention_id, meeting_id, entity_id, entity_type, payload, source_revision, organisation_id) VALUES (?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(mention_id) DO UPDATE SET meeting_id=excluded.meeting_id, entity_id=excluded.entity_id, entity_type=excluded.entity_type, payload=excluded.payload, source_revision=excluded.source_revision, organisation_id=excluded.organisation_id",
+                "ON CONFLICT(mention_id) DO UPDATE SET meeting_id=excluded.meeting_id, entity_id=excluded.entity_id, entity_type=excluded.entity_type, payload=excluded.payload, source_revision=excluded.source_revision",
                 (mention.mention_id, mention.meeting_id, mention.entity_id, mention.entity_type.value, _dump(mention), mention.source_revision, mention.organisation_id),
             )
 
     def get_by_id(self, mention_id: str) -> Optional[EntityMention]:
-        row = self._store._connection.execute(
+        row = self._store.fetch_one(
             "SELECT payload FROM entity_mentions WHERE mention_id = ?", (mention_id,)
-        ).fetchone()
+        )
         return EntityMention.model_validate_json(row[0]) if row else None
 
     def list_by_meeting_id(self, meeting_id: str, organisation_id: Optional[str] = None) -> list[EntityMention]:
         if organisation_id is None:
-            rows = self._store._connection.execute(
+            rows = self._store.fetch_all(
                 "SELECT payload FROM entity_mentions WHERE meeting_id = ? ORDER BY mention_id", (meeting_id,)
-            ).fetchall()
+            )
         else:
-            rows = self._store._connection.execute(
+            rows = self._store.fetch_all(
                 "SELECT payload FROM entity_mentions WHERE meeting_id = ? AND organisation_id = ? ORDER BY mention_id",
                 (meeting_id, organisation_id),
-            ).fetchall()
+            )
         return [EntityMention.model_validate_json(row[0]) for row in rows]
 
     def list_by_entity_id(self, entity_id: str, organisation_id: Optional[str] = None) -> list[EntityMention]:
         if organisation_id is None:
-            rows = self._store._connection.execute(
+            rows = self._store.fetch_all(
                 "SELECT payload FROM entity_mentions WHERE entity_id = ? ORDER BY mention_id", (entity_id,)
-            ).fetchall()
+            )
         else:
-            rows = self._store._connection.execute(
+            rows = self._store.fetch_all(
                 "SELECT payload FROM entity_mentions WHERE entity_id = ? AND organisation_id = ? ORDER BY mention_id",
                 (entity_id, organisation_id),
-            ).fetchall()
+            )
         return [EntityMention.model_validate_json(row[0]) for row in rows]
 
     def list_current_by_meeting_id(
@@ -324,17 +348,17 @@ class SQLiteDependencyRepository(AbstractDependencyRepository):
 
     def save(self, dependency: ExplicitDependency) -> None:
         with self._store.transaction() as connection:
-            _guard_derived_revision(connection, dependency.meeting_id, dependency.source_revision, kind="dependency")
+            _guard_derived_revision(connection, dependency.organisation_id, dependency.meeting_id, dependency.source_revision, kind="dependency")
             connection.execute(
                 "INSERT INTO dependencies(dependency_id, source_entity_id, target_entity_id, meeting_id, relationship_type, payload, source_revision, organisation_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(dependency_id) DO UPDATE SET source_entity_id=excluded.source_entity_id, target_entity_id=excluded.target_entity_id, meeting_id=excluded.meeting_id, relationship_type=excluded.relationship_type, payload=excluded.payload, source_revision=excluded.source_revision, organisation_id=excluded.organisation_id",
+                "ON CONFLICT(dependency_id) DO UPDATE SET source_entity_id=excluded.source_entity_id, target_entity_id=excluded.target_entity_id, meeting_id=excluded.meeting_id, relationship_type=excluded.relationship_type, payload=excluded.payload, source_revision=excluded.source_revision",
                 (dependency.dependency_id, dependency.source_entity_id, dependency.target_entity_id, dependency.meeting_id, dependency.relationship_type.value, _dump(dependency), dependency.source_revision, dependency.organisation_id),
             )
 
     def get_by_id(self, dependency_id: str) -> Optional[ExplicitDependency]:
-        row = self._store._connection.execute(
+        row = self._store.fetch_one(
             "SELECT payload FROM dependencies WHERE dependency_id = ?", (dependency_id,)
-        ).fetchone()
+        )
         return ExplicitDependency.model_validate_json(row[0]) if row else None
 
     def list_by_entity_id(self, entity_id: str, organisation_id: Optional[str] = None) -> list[ExplicitDependency]:
@@ -344,10 +368,10 @@ class SQLiteDependencyRepository(AbstractDependencyRepository):
         else:
             clause = "(source_entity_id = ? OR target_entity_id = ?) AND organisation_id = ?"
             args = (entity_id, entity_id, organisation_id)
-        rows = self._store._connection.execute(
+        rows = self._store.fetch_all(
             f"SELECT payload FROM dependencies WHERE {clause} ORDER BY dependency_id",
             args,
-        ).fetchall()
+        )
         return [ExplicitDependency.model_validate_json(row[0]) for row in rows]
 
     def list_by_source_entity_id(self, source_entity_id: str, organisation_id: Optional[str] = None) -> list[ExplicitDependency]:
@@ -368,9 +392,9 @@ class SQLiteDependencyRepository(AbstractDependencyRepository):
         if organisation_id is not None:
             clause = f"({clause}) AND organisation_id = ?"
             args = (*args, organisation_id)
-        rows = self._store._connection.execute(
+        rows = self._store.fetch_all(
             f"SELECT payload FROM dependencies WHERE {clause} ORDER BY dependency_id", args
-        ).fetchall()
+        )
         return [ExplicitDependency.model_validate_json(row[0]) for row in rows]
 
     def list_all(self, organisation_id: Optional[str] = None) -> list[ExplicitDependency]:

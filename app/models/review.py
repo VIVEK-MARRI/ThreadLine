@@ -118,18 +118,26 @@ def compute_fact_id(
     remain as history.  A fact whose content is unchanged keeps its ID and
     its review state.
     """
-    raw = "|".join(
-        [
-            organisation_id,
-            meeting_id,
-            fact_type,
-            description,
-            evidence_excerpt,
-            "" if evidence_start is None else str(evidence_start),
-            "" if evidence_end is None else str(evidence_end),
-            str(occurrence),
-        ]
-    )
+    parts = [
+        organisation_id,
+        meeting_id,
+        fact_type,
+        description,
+        evidence_excerpt,
+        "" if evidence_start is None else str(evidence_start),
+        "" if evidence_end is None else str(evidence_end),
+        str(occurrence),
+    ]
+    # Legacy IDs joined fields with an unescaped '|', which collides when a
+    # field itself contains '|'.  Preserve legacy IDs for delimiter-free
+    # fields and use a length-safe JSON encoding only when a field contains
+    # the delimiter, so existing review histories stay valid.
+    if any("|" in part for part in parts):
+        import json
+
+        raw = "v2|" + json.dumps(parts, ensure_ascii=False, separators=(",", ":"))
+    else:
+        raw = "|".join(parts)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 

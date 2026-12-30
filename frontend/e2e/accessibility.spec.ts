@@ -30,6 +30,14 @@ test("axe scans pass on dashboard, intelligence, and ask", async ({ page, reques
   await page.goto("/app/ask");
   await expect(page.getByRole("heading", { name: "Ask ThreadLine" })).toBeVisible();
   await expectNoAxeViolations(page);
+
+  await page.goto("/app/meetings/e2e-alpha-launch/review");
+  await expect(page.getByRole("heading", { name: "Fact review" })).toBeVisible();
+  await expectNoAxeViolations(page);
+
+  await page.goto("/app/settings");
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await expectNoAxeViolations(page);
   expectNoSevereBrowserIssues(issues);
 });
 
@@ -73,5 +81,30 @@ test("keyboard users can skip, open and dismiss navigation, and expand evidence"
   await summary.focus();
   await page.keyboard.press("Enter");
   await expect(disclosure).toHaveAttribute("open", "");
+  expectNoSevereBrowserIssues(issues);
+});
+
+test("dropdown menus support arrow keys and Escape restores focus", async ({
+  page,
+  request,
+}) => {
+  const issues = trackBrowserIssues(page);
+  await loginViaApi(page, request);
+  await page.goto("/app/dashboard");
+  await expect(
+    page.getByRole("heading", { name: /good (morning|afternoon|evening)/i }),
+  ).toBeVisible();
+
+  const account = page.getByRole("button", { name: "Account", expanded: false });
+  await account.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menu")).toBeVisible();
+  const items = page.getByRole("menuitem");
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(items.nth(1)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toBeHidden();
+  await expect(account).toBeFocused();
   expectNoSevereBrowserIssues(issues);
 });

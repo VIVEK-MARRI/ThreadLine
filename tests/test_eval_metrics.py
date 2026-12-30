@@ -492,6 +492,8 @@ def _baseline(**overrides) -> dict:
         "dataset_id": "threadline-synthetic-v1",
         "dataset_fingerprint": "fingerprint",
         "metric_definitions_version": "1",
+        "complete": True,
+        "headline_available": True,
         "metrics": {"f1": 0.90},
     }
     baseline.update(overrides)

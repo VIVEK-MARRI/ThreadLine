@@ -24,6 +24,7 @@ Error semantics: 401 unauthenticated, 403 authenticated-but-forbidden,
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
@@ -88,29 +89,45 @@ def _build_auth_repository() -> AbstractAuthRepository:
 
 _auth_repository: Optional[AbstractAuthRepository] = None
 _auth_service: Optional[AuthService] = None
+# RLock (not Lock): get_auth_service builds its repository through
+# get_auth_repository, so same-thread re-entry must not deadlock.
+_AUTH_SINGLETON_LOCK = threading.RLock()
 
 
 def get_auth_repository() -> AbstractAuthRepository:
     """Return the shared auth repository singleton (built lazily so router
     import order never matters)."""
     global _auth_repository
-    if _auth_repository is None:
-        _auth_repository = _build_auth_repository()
-    return _auth_repository
+    with _AUTH_SINGLETON_LOCK:
+        if _auth_repository is None:
+            _auth_repository = _build_auth_repository()
+        return _auth_repository
 
 
 def get_auth_service() -> AuthService:
     """Return the shared AuthService singleton."""
     global _auth_service
-    if _auth_service is None:
-        _auth_service = AuthService(
-            get_auth_repository(),
-            session_ttl_seconds=settings.auth_session_ttl_seconds,
-            pbkdf2_iterations=settings.auth_pbkdf2_iterations,
-            rate_limit_max_attempts=settings.auth_rate_limit_max_attempts,
-            rate_limit_window_seconds=settings.auth_rate_limit_window_seconds,
-        )
-    return _auth_service
+    with _AUTH_SINGLETON_LOCK:
+        if _auth_service is None:
+            _auth_service = AuthService(
+                get_auth_repository(),
+                session_ttl_seconds=settings.auth_session_ttl_seconds,
+                pbkdf2_iterations=settings.auth_pbkdf2_iterations,
+                rate_limit_max_attempts=settings.auth_rate_limit_max_attempts,
+                rate_limit_window_seconds=settings.auth_rate_limit_window_seconds,
+                session_retention_days=settings.auth_session_retention_days,
+                security_event_retention_days=settings.auth_security_event_retention_days,
+            )
+        return _auth_service
+
+
+def unauthenticated_http_exception(detail: str) -> HTTPException:
+    """The single 401 shape: always carries the Bearer challenge (RFC 6750)."""
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=detail,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -186,6 +203,16 @@ def is_bootstrap_open() -> bool:
         return False
 
 
+def client_ip(request: Request) -> str:
+    """Resolve the client IP for rate limiting without trusting spoofable headers."""
+    if settings.trust_proxy_headers:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        first = forwarded.split(",")[0].strip() if forwarded else ""
+        if first:
+            return first
+    return request.client.host if request.client is not None else "unknown"
+
+
 def _bearer_token(request: Request) -> Optional[str]:
     header = request.headers.get("Authorization", "")
     scheme, _, token = header.partition(" ")
@@ -200,17 +227,11 @@ def get_request_context(request: Request) -> Authorisation:
     if token is None:
         if is_bootstrap_open():
             return _anonymous_context()
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="authentication required",
-        )
+        raise unauthenticated_http_exception("authentication required")
     try:
         user, _session = get_auth_service().validate_token(token)
     except InvalidCredentialsError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="invalid or expired session",
-        ) from exc
+        raise unauthenticated_http_exception("invalid or expired session") from exc
     requested = request.headers.get(ORGANISATION_HEADER)
     requested_org = requested.strip() if requested and requested.strip() else None
     try:
@@ -259,17 +280,11 @@ def require_user() -> object:
     def _dependency(request: Request) -> User:
         token = _bearer_token(request)
         if token is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="authentication required",
-            )
+            raise unauthenticated_http_exception("authentication required")
         try:
             user, _session = get_auth_service().validate_token(token)
         except InvalidCredentialsError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="invalid or expired session",
-            ) from exc
+            raise unauthenticated_http_exception("invalid or expired session") from exc
         return user
 
     return _dependency
@@ -286,39 +301,30 @@ def require_org_permission(permission: Permission):
     def _dependency(organisation_id: str, request: Request) -> Authorisation:
         token = _bearer_token(request)
         if token is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="authentication required",
-            )
+            raise unauthenticated_http_exception("authentication required")
         try:
             user, _session = get_auth_service().validate_token(token)
         except InvalidCredentialsError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="invalid or expired session",
-            ) from exc
+            raise unauthenticated_http_exception("invalid or expired session") from exc
         service = get_auth_service()
-        membership = service._repo.get_membership(organisation_id, user.user_id)
-        from app.auth.models import MembershipStatus
-
-        if membership is None or membership.status != MembershipStatus.ACTIVE:
-            # Unknown organisation and no-membership share the 403 shape here
-            # only when the org exists; unknown IDs are 404 below.  Check
-            # existence first so we do not oracle membership for UUIDs.
-            if service._repo.get_organisation(organisation_id) is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="organisation not found",
-                )
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="no access to this organisation",
-            )
-        organisation = service._repo.get_organisation(organisation_id)
+        # Existence/status first: a missing OR suspended organisation is the
+        # same 404 to every caller, member or not, so suspension can never
+        # be oracle-probed by UUID.  Only an active organisation's
+        # membership refusal (403) is distinguishable, and only to callers
+        # who already know the id of a live organisation.
+        organisation = service.get_organisation(organisation_id)
         if organisation is None or organisation.status != OrganisationStatus.ACTIVE:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="organisation not found",
+            )
+        membership = service.get_membership(organisation_id, user.user_id)
+        from app.auth.models import MembershipStatus
+
+        if membership is None or membership.status != MembershipStatus.ACTIVE:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="no access to this organisation",
             )
         if not has_permission(membership.role, permission):
             raise HTTPException(
@@ -408,19 +414,19 @@ def bootstrap_first_owner(request: BootstrapRequest) -> BootstrapResponse:
         "message; brute-force attempts are throttled with HTTP 429."
     ),
 )
-def login(request: LoginRequest) -> TokenResponse:
+def login(request: LoginRequest, http_request: Request) -> TokenResponse:
     from app.auth.service import RateLimitedError
 
     try:
-        _user, token = get_auth_service().authenticate(request.email, request.password)
+        _user, token = get_auth_service().authenticate(
+            request.email, request.password, client_ip=client_ip(http_request)
+        )
     except RateLimitedError as exc:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
         ) from exc
     except InvalidCredentialsError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)
-        ) from exc
+        raise unauthenticated_http_exception(str(exc)) from exc
     _user, session = get_auth_service().validate_token(token)
     return TokenResponse(access_token=token, expires_at=session.expires_at)
 
@@ -444,7 +450,7 @@ def get_me(user: User = Depends(require_user())) -> dict:
     service = get_auth_service()
     views = []
     for membership in service.active_memberships(user.user_id):
-        organisation = service._repo.get_organisation(membership.organisation_id)
+        organisation = service.get_organisation(membership.organisation_id)
         if organisation is None:
             continue
         views.append(

@@ -124,13 +124,13 @@ def _enqueued(jobs, org_id: str, job_id: str) -> BackgroundJob:
 
 
 class TestScanResultPlumbing:
-    def test_schema_version_is_8(self):
-        assert SCHEMA_VERSION == 8
+    def test_schema_version_covers_scan_results(self):
+        assert SCHEMA_VERSION >= 8
 
     def test_fresh_store_has_result_summary_column(self, tmp_path):
         store = SQLiteSourceStore(tmp_path / "source.db")
         try:
-            assert store.migration_version() == 8
+            assert store.migration_version() == SCHEMA_VERSION
             cols = {
                 row[1]
                 for row in store._connection.execute(
@@ -147,7 +147,7 @@ class TestScanResultPlumbing:
         first.close()
         second = SQLiteSourceStore(path)
         try:
-            assert second.migration_version() == 8
+            assert second.migration_version() == SCHEMA_VERSION
         finally:
             second.close()
 

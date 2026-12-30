@@ -125,7 +125,7 @@ def get_reviewed_fact_index_service(
     indexing = SemanticIndexingService(
         embedding_provider=_embedding_provider,
         repository=ctx.repos.semantic,
-        embedding_model_name=settings.active_embedding_model,
+        embedding_model_name=settings.effective_embedding_model,
         representation_version=settings.active_representation_version,
         current_revision_lookup=_current_revision_lookup(ctx),
     )
@@ -135,7 +135,7 @@ def get_reviewed_fact_index_service(
         semantic_repository=ctx.repos.semantic,
         meeting_repository=ctx.repos.meetings,
         current_revision_lookup=_current_revision_lookup(ctx),
-        embedding_model_name=settings.active_embedding_model,
+        embedding_model_name=settings.effective_embedding_model,
         representation_version=settings.active_representation_version,
     )
 
@@ -171,10 +171,8 @@ def require_fact_review(
 ) -> Authorisation:
     """Dependency gating a review endpoint on the FACT_REVIEW permission."""
     if ctx.anonymous:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="authentication required",
-        )
+        from app.api.auth import unauthenticated_http_exception
+        raise unauthenticated_http_exception("authentication required")
     if not _has_review_permission(ctx):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -248,6 +246,10 @@ def _translate(exc: Exception) -> HTTPException:
         return HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
         )
+    logger.error(
+        "unexpected review failure: error_type=%s",
+        type(exc).__name__,
+    )
     return HTTPException(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="review failed"
     )
@@ -288,14 +290,10 @@ def list_reviewable_facts(
         limit=limit,
         offset=offset,
     )
-    total = len(
-        service.list_reviewable_facts(
-            meeting_id,
-            status=status_filter,
-            fact_type=fact_type,
-            limit=10_000,
-            offset=0,
-        )
+    total = service.count_reviewable_facts(
+        meeting_id,
+        status=status_filter,
+        fact_type=fact_type,
     )
     _ = ctx
     return ReviewListResponse(
@@ -481,6 +479,7 @@ def bulk_confirm_facts(
             ctx.user.user_id if ctx.user else None,
             payload.reason,
             expected_versions=dict(payload.expected_versions),
+            meeting_id=meeting_id,
         )
     except ReviewConflictError as exc:
         raise _translate(exc) from exc

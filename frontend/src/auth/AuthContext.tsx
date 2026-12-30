@@ -21,7 +21,7 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { authApi } from "../api/auth";
-import { configureApiClient, request } from "../api/client";
+import { configureApiClient, request, resetUnauthorizedNotified } from "../api/client";
 import type { MeResponse, UserResponse } from "../types/auth";
 import { readToken, writeToken } from "./session";
 
@@ -116,6 +116,7 @@ export function AuthProvider({ children }: { children: ReactNode }): React.JSX.E
       try {
         const profile = await authApi.me();
         if (cancelled) return;
+        resetUnauthorizedNotified();
         setMe(profile);
         setStatus("authenticated");
       } catch {
@@ -138,6 +139,7 @@ export function AuthProvider({ children }: { children: ReactNode }): React.JSX.E
     // (me() below) authenticates without waiting for a re-render.
     tokenRef.current = session.access_token;
     setToken(session.access_token);
+    resetUnauthorizedNotified();
     const profile = await authApi.me();
     setMe(profile);
     setStatus("authenticated");
@@ -154,6 +156,7 @@ export function AuthProvider({ children }: { children: ReactNode }): React.JSX.E
       writeToken(created.token.access_token);
       tokenRef.current = created.token.access_token;
       setToken(created.token.access_token);
+      resetUnauthorizedNotified();
       const profile = await authApi.me();
       setMe(profile);
       setStatus("authenticated");

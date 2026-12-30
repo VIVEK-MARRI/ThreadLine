@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -25,11 +26,15 @@ const frontendPort = new URL(frontendUrl).port || "4173";
 // directory the command is launched from.
 const frontendDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.join(frontendDir, "..");
+const venvPython =
+  process.platform === "win32"
+    ? path.join(repoRoot, ".venv", "Scripts", "python.exe")
+    : path.join(repoRoot, ".venv", "bin", "python");
+// CI runners install into system Python (no .venv), so fall back when the
+// venv interpreter is absent instead of pointing webServer at a dead path.
 const backendPython =
   process.env.E2E_PYTHON ??
-  (process.platform === "win32"
-    ? path.join(repoRoot, ".venv", "Scripts", "python.exe")
-    : path.join(repoRoot, ".venv", "bin", "python"));
+  (existsSync(venvPython) ? venvPython : process.platform === "win32" ? "python" : "python3");
 
 export default defineConfig({
   testDir: "./e2e",

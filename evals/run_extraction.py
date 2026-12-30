@@ -208,11 +208,23 @@ def evaluate_case(
         "recall": counts.recall,
         "f1": counts.f1,
         "owner_accuracy": owner_accuracy[0],
+        "owner_accuracy_correct": owner_accuracy[1],
+        "owner_accuracy_considered": owner_accuracy[2],
         "deadline_accuracy": deadline_accuracy[0],
+        "deadline_accuracy_correct": deadline_accuracy[1],
+        "deadline_accuracy_considered": deadline_accuracy[2],
         "severity_accuracy": severity_accuracy[0],
+        "severity_accuracy_correct": severity_accuracy[1],
+        "severity_accuracy_considered": severity_accuracy[2],
         "null_handling_owner": null_owner[0],
+        "null_handling_owner_correct": null_owner[1],
+        "null_handling_owner_considered": null_owner[2],
         "null_handling_deadline": null_deadline[0],
+        "null_handling_deadline_correct": null_deadline[1],
+        "null_handling_deadline_considered": null_deadline[2],
         "null_handling_severity": null_severity[0],
+        "null_handling_severity_correct": null_severity[1],
+        "null_handling_severity_considered": null_severity[2],
         "grounding_exact": tally.exact,
         "grounding_normalized": tally.normalized,
         "grounding_fuzzy": tally.fuzzy,
@@ -221,35 +233,25 @@ def evaluate_case(
     return CaseResult(row=row, tally=tally, per_type=per_type_counts)
 
 
-def _pool_accuracy(
-    rows: list[dict], key: str
-) -> tuple[Optional[float], int, int]:
-    """Pool a per-case accuracy into a dataset-level accuracy.
-
-    A per-case accuracy is the fraction of the field values that matched.
-    Pooling keeps the underlying counts, so the dataset-level number is the
-    true pooled ratio rather than an average of averages.
-    """
-    correct = 0
-    considered = 0
-    for row in rows:
-        value = row.get(key)
-        if value is None:
-            continue
-        considered += 1
-        if value >= 1.0:
-            correct += 1
+def _pool_counts(rows: list[dict], key: str) -> tuple[Optional[float], int, int]:
+    """Pool raw (correct, considered) item counts into a dataset-level ratio."""
+    correct = sum(int(row.get(f"{key}_correct") or 0) for row in rows)
+    considered = sum(int(row.get(f"{key}_considered") or 0) for row in rows)
     if considered == 0:
         return None, 0, 0
     return correct / considered, correct, considered
 
 
+def _pool_accuracy(
+    rows: list[dict], key: str
+) -> tuple[Optional[float], int, int]:
+    """Pool field accuracy across all matched items (not case-perfect rate)."""
+    return _pool_counts(rows, key)
+
+
 def _pool_null_handling(rows: list[dict], key: str) -> Optional[float]:
-    """Pool a per-case null-handling accuracy."""
-    values = [row.get(key) for row in rows if row.get(key) is not None]
-    if not values:
-        return None
-    return sum(values) / len(values)
+    """Pool null-handling accuracy across all considered null items."""
+    return _pool_counts(rows, key)[0]
 
 
 def run(
@@ -328,11 +330,17 @@ def run(
     deadline_accuracy = _pool_accuracy(verified_rows, "deadline_accuracy")
     severity_accuracy = _pool_accuracy(verified_rows, "severity_accuracy")
 
-    headline_available = bool(verified_rows)
+    headline_available = bool(verified_rows) and not failures
     if headline_available:
         headline_note = (
             f"Computed from {len(verified_rows)} transcript(s) whose gold "
             "annotations are human-verified."
+        )
+    elif failures:
+        headline_note = (
+            f"{len(failures)} transcript(s) failed to evaluate, so the headline "
+            "denominator does not cover the split; no headline quality metric "
+            "is reported. Partial numbers live in the diagnostics block."
         )
     else:
         headline_note = (

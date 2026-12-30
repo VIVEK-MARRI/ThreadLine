@@ -238,6 +238,11 @@
   max-width: 42rem;
 }
 
+/*
+ * The landing gradients are restrained tonal backgrounds used to carry the
+ * product's editorial meeting-to-evidence visual language. They are not
+ * decorative AI effects and never carry information by themselves.
+ */
 /* ---- Dark bands (full-bleed contrast) ---- */
 .tl-landing-dark-band {
   background:

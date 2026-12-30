@@ -425,6 +425,7 @@ def get_portfolio_intelligence_service(ctx: Authorisation = Depends(get_request_
         interpreter=KeywordStateInterpreter(),
         policy=DefaultTransitionPolicy(),
         dependency_repo=ctx.repos.dependencies,
+        current_revision_lookup=_build_current_revision_lookup(ctx),
     )
 
 

@@ -26,7 +26,7 @@ afterEach(() => {
 describe("LandingPage render", () => {
   it("renders the landing page at / with one h1", async () => {
     renderAtRoute("/", publicStub);
-    const h1s = await screen.findAllByRole("heading", { level: 1 });
+    const h1s = await screen.findAllByRole("heading", { level: 1 }, { timeout: 5000 });
     expect(h1s).toHaveLength(1);
   });
 

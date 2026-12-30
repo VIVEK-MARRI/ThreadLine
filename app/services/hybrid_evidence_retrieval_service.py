@@ -8,23 +8,16 @@ Pipeline
 2. Call semantic retrieval service (if applicable).
 3. Merge candidates.
 4. Deduplicate by evidence_id.
-5. Apply ranking policy (structured has priority).
+5. Apply deterministic ranking policy.
 6. Return final candidates.
 
 Ranking Policy
 --------------
-Priority 1:
-    Direct structured evidence for the requested intent/entity.
-Priority 2:
-    Critical/HIGH attention signals.
-Priority 3:
-    Explicit state / dependency / impact evidence.
-Priority 4:
-    Semantic candidates.
-
-Then:
-    Recency (timestamp DESC).
-    Evidence ID (alphabetically ASC for tie-break).
+All candidates (structured and semantic) are ranked by:
+    1. severity_weight DESC (4=CRITICAL, 0=none)
+    2. type_priority ASC (1=most relevant, 99=fallback)
+    3. Recency (timestamp DESC)
+    4. Evidence ID (alphabetically ASC for tie-break).
 
 Safety Boundaries
 ---------
@@ -34,7 +27,7 @@ Safety Boundaries
 - Ambiguous entities remain ambiguous (no semantic side-channel resolution).
 - Unknown intent does not trigger unrestricted semantic search.
 - Entity-resolved targets prefer their direct evidence.
-- Semantic retrieval only supplements, never overrides.
+- Semantic candidates never create new facts or citations outside the corpus.
 
 Design principles
 -----------------

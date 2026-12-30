@@ -229,8 +229,5 @@ class QueryIntentService:
                     )
                     return intent
 
-        logger.debug(
-            "QueryIntentService: no pattern matched for question=%r → UNKNOWN",
-            question[:80],
-        )
+        logger.debug("QueryIntentService: intent=UNKNOWN reason=no_pattern_match")
         return QueryIntent.UNKNOWN

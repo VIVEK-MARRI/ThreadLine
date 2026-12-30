@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
-from app.api.auth import Authorisation, get_request_context, require_permission
+from app.api.auth import Authorisation, client_ip, get_request_context, require_permission
 from app.api.changes import get_organisation_change_intelligence_service
 from app.api.entities import (
     _entity_repository,
@@ -108,7 +108,7 @@ def _build_embedding_provider():
     if settings.embedding_provider.lower() == "openai":
         return OpenAIEmbeddingProvider(
             api_key=settings.openai_api_key,
-            model=settings.active_embedding_model,
+            model=settings.effective_embedding_model,
         )
     raise ValueError(f"Unknown EMBEDDING_PROVIDER value: '{settings.embedding_provider}'.")
 
@@ -118,7 +118,7 @@ _embedding_provider = _build_embedding_provider()
 _semantic_indexing_service = SemanticIndexingService(
     embedding_provider=_embedding_provider,
     repository=_semantic_repository,
-    embedding_model_name=settings.active_embedding_model,
+    embedding_model_name=settings.effective_embedding_model,
     representation_version=settings.active_representation_version,
     current_revision_lookup=lambda meeting_id: (
         int(getattr(_meeting_repository.get_by_id(meeting_id), "source_revision", 1) or 1)
@@ -192,7 +192,7 @@ def get_natural_language_query_service(
     semantic_service = SemanticEvidenceRetrievalService(
         embedding_provider=_embedding_provider,
         repository=ctx.repos.semantic,
-        embedding_model_name=settings.active_embedding_model,
+        embedding_model_name=settings.effective_embedding_model,
         representation_version=settings.active_representation_version,
     )
 
@@ -271,8 +271,7 @@ def _get_query_limiter() -> SlidingWindowRateLimiter:
 def _rate_limit_key(ctx: Authorisation, request: Request) -> str:
     if ctx.user is not None:
         return f"user:{ctx.user.user_id}"
-    client = request.client.host if request.client is not None else "unknown"
-    return f"ip:{client}"
+    return f"ip:{client_ip(request)}"
 
 
 def require_query_rate_limit(

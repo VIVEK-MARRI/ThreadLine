@@ -177,6 +177,21 @@ class ScopedFactReviewRepository(AbstractFactReviewRepository):
             offset=offset,
         )
 
+    def count_states(
+        self,
+        *,
+        meeting_id: Optional[str] = None,
+        organisation_id: Optional[str] = None,
+        status: Optional[str] = None,
+        fact_type: Optional[str] = None,
+    ) -> int:
+        return self._inner.count_states(
+            meeting_id=meeting_id,
+            organisation_id=self.organisation_id,
+            status=status,
+            fact_type=fact_type,
+        )
+
     def append_revision(self, revision: ReviewRevision) -> None:
         if revision.organisation_id != self.organisation_id:
             raise TenantScopeMismatchError(

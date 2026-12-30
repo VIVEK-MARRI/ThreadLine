@@ -535,10 +535,10 @@ describe("fact review workspace", () => {
     // The guarantee is stated accurately: rejection removes the fact from
     // the effective-fact set under the review inclusion policies.
     expect(dialog).toHaveTextContent(/excluded from the effective-fact set/i);
-    // It must not imply that rejection changes the intelligence surfaces
-    // today: reviewed extraction facts are not connected to them yet.
+    // The copy is honest about the default: intelligence surfaces remain
+    // observation-derived unless reviewed-fact retrieval is enabled.
     expect(dialog).not.toHaveTextContent(/excluded from intelligence/i);
-    expect(dialog).toHaveTextContent(/not yet connected to the intelligence surfaces/i);
+    expect(dialog).toHaveTextContent(/by default, reviewed extraction facts are not connected/i);
   });
 
   it("prevents a duplicate confirmation while the request is in flight", async () => {
@@ -732,5 +732,67 @@ describe("fact review workspace", () => {
     expect(queueButton).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(queueButton).toHaveAttribute("aria-current", "true");
+  });
+
+  it("keeps focus in the reject reason input while typing", async () => {
+    renderReview(baseStub("ADMIN"));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /reject fact/i })).toBeInTheDocument();
+    }, WAIT);
+    await userEvent.click(screen.getByRole("button", { name: /reject fact/i }));
+    const input = screen.getByLabelText(/reason \(optional\)/i);
+    await userEvent.type(input, "wrong owner");
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("wrong owner");
+  });
+
+  it("leaves the reject dialog and its reason intact after a 409 stale write", async () => {
+    const inner = baseStub("ADMIN");
+    const stub: Stub = (method, pathname, init, query) => {
+      if (method === "POST" && pathname === "/api/v1/reviews/facts/fact-1/reject") {
+        return jsonResponse(409, { detail: "fact 'fact-1' was modified concurrently" });
+      }
+      return inner(method, pathname, init, query);
+    };
+    renderReview(stub);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /reject fact/i })).toBeInTheDocument();
+    }, WAIT);
+    await userEvent.click(screen.getByRole("button", { name: /reject fact/i }));
+    await userEvent.type(screen.getByLabelText(/reason \(optional\)/i), "checked by someone else");
+    await userEvent.click(screen.getByRole("dialog").querySelector("button.tl-btn-danger") as HTMLElement);
+
+    await waitFor(() => {
+      expect(screen.getByText("This fact changed while you were working")).toBeInTheDocument();
+    }, WAIT);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByLabelText(/reason \(optional\)/i)).toHaveValue("checked by someone else");
+  });
+
+  it("keeps the correction form and draft after a 409 stale write", async () => {
+    const inner = baseStub("ADMIN");
+    const stub: Stub = (method, pathname, init, query) => {
+      if (method === "POST" && pathname === "/api/v1/reviews/facts/fact-1/edit") {
+        return jsonResponse(409, { detail: "fact 'fact-1' was modified concurrently" });
+      }
+      return inner(method, pathname, init, query);
+    };
+    renderReview(stub);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /correct values/i })).toBeInTheDocument();
+    }, WAIT);
+    await userEvent.click(screen.getByRole("button", { name: /correct values/i }));
+    const description = screen.getByLabelText(/description/i);
+    await userEvent.clear(description);
+    await userEvent.type(description, "Gateway blocked after deploy");
+    await userEvent.click(screen.getByRole("button", { name: /save correction/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("This fact changed while you were working")).toBeInTheDocument();
+    }, WAIT);
+    expect(screen.getByLabelText(/description/i)).toHaveValue("Gateway blocked after deploy");
   });
 });

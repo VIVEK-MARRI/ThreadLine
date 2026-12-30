@@ -264,7 +264,7 @@ function DiagnosticsPanel({ organisationId }: { organisationId: string }): React
 
 export function SettingsPage(): React.JSX.Element {
   useDocumentTitle("Settings");
-  const { user, logout } = useAuth();
+  const { user, logout, refresh } = useAuth();
   const { current, organisationId, role, organisations } = useOrganisation();
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -276,7 +276,8 @@ export function SettingsPage(): React.JSX.Element {
 
   const rename = useMutation({
     mutationFn: () => organisationsApi.rename(organisationId ?? "", { name: newName.trim() }),
-    onSuccess: () => {
+    onSuccess: async () => {
+      await refresh();
       setNewName("");
       setNotice("Organisation renamed.");
       toast({ title: "Organisation renamed" });

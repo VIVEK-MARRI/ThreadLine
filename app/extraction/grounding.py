@@ -277,15 +277,19 @@ def _candidate_windows(transcript: str) -> list[tuple[int, int]]:
         content_start = line_start + lead
         content_end = content_start + len(stripped)
         windows.append((content_start, content_end))
-        # Sentences inside the line.
-        for sentence in _SENTENCE_SPLIT.split(stripped):
-            sentence = sentence.strip()
+        # Sentences inside the line, anchored by their actual offsets (not
+        # str.find(), which maps every repeated sentence to its first copy).
+        boundaries = [0] + [m.start() for m in _SENTENCE_SPLIT.finditer(stripped)] + [len(stripped)]
+        for left, right in zip(boundaries[:-1], boundaries[1:], strict=True):
+            sentence = stripped[left:right].strip()
             if not sentence:
                 continue
-            position = stripped.find(sentence)
+            position = stripped.find(sentence, left, right)
             if position < 0:
                 continue
-            windows.append((content_start + position, content_start + position + len(sentence)))
+            span = (content_start + position, content_start + position + len(sentence))
+            if span != (content_start, content_end):
+                windows.append(span)
     return windows
 
 
@@ -298,7 +302,6 @@ def _match_fuzzy(
     if not normalized_excerpt:
         return None
     excerpt_length = len(normalized_excerpt)
-    best: Optional[GroundingMatch] = None
     for start, end in _candidate_windows(transcript):
         candidate = normalize_text(transcript[start:end])
         if not candidate:
@@ -318,16 +321,15 @@ def _match_fuzzy(
         score = matcher.ratio()
         if score < threshold:
             continue
-        # Deterministic tie-break: higher score wins; on a tie the earliest
-        # window in transcript order wins.
-        if best is None or score > best.score:
-            best = GroundingMatch(
-                match_type=MATCH_TYPE_FUZZY,
-                start=start,
-                end=end,
-                score=score,
-            )
-    return best
+        # First qualifying occurrence in transcript order wins (matches the
+        # module's repeated-excerpt contract and detect_speaker()).
+        return GroundingMatch(
+            match_type=MATCH_TYPE_FUZZY,
+            start=start,
+            end=end,
+            score=score,
+        )
+    return None
 
 
 # ---------------------------------------------------------------------------
