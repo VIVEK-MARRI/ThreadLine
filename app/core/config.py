@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     # with a clear ExtractionProviderNotConfiguredError.
     openai_api_key: str | None = None
     openai_model: str = "gpt-4o"
+    # Base URL for the OpenAI SDK clients.  The default is the OpenAI API;
+    # any OpenAI-compatible endpoint (OpenRouter, Ollama, LM Studio, vLLM)
+    # can be selected by setting this to that endpoint's URL.
+    openai_base_url: str = "https://api.openai.com/v1"
 
     # Which extraction provider to use.  Recognised values: "openai", "fake".
     extraction_provider: str = "openai"
@@ -147,6 +151,14 @@ class Settings(BaseSettings):
     # This flag never changes the effective-fact policy itself; it only
     # decides whether reviewed facts may be *searched*.
     reviewed_facts_in_intelligence: str = "off"
+
+    @field_validator("openai_base_url")
+    @classmethod
+    def valid_openai_base_url(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("openai_base_url must not be empty")
+        return value
 
     @field_validator(
         "source_repository_backend",

@@ -144,7 +144,7 @@ previous run's numbers still hold.
 
 | Check | Command | Verified result |
 |---|---|---|
-| Backend suite | `python -m pytest -q` | 1403 passed, 6 skipped |
+| Backend suite | `python -m pytest -q` | 1408 passed, 6 skipped |
 | Frontend typecheck | `cd frontend && npx tsc --noEmit` | clean, exit 0 |
 | Frontend unit tests | `cd frontend && npm test` | 247 passed (27 files) |
 | Frontend build | `cd frontend && npm run build` | clean, exit 0 |

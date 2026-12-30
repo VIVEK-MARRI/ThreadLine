@@ -87,7 +87,12 @@ class OpenAIEmbeddingProvider(AbstractEmbeddingProvider):
                     "openai library not installed. "
                     "Install with: pip install openai"
                 ) from exc
-            self._client = openai.OpenAI(api_key=self._api_key)
+            from app.core.config import settings
+
+            self._client = openai.OpenAI(
+                api_key=self._api_key,
+                base_url=settings.openai_base_url,
+            )
         return self._client
 
     def embed_text(self, text: str) -> list[float]:

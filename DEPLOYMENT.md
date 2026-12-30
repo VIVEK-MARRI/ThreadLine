@@ -41,6 +41,7 @@ Copy `.env.example` to `.env` and set:
 | `SEMANTIC_INDEX_PATH` | No | `.threadline/semantic_index.json` | Derived semantic index file |
 | `BACKGROUND_WORKER_ENABLED` | **Yes** | `false` | Set to `true` for production |
 | `OPENAI_API_KEY` | No | — | Required only for `openai` extraction / NL / embeddings |
+| `OPENAI_BASE_URL` | No | `https://api.openai.com/v1` | Base URL for the OpenAI SDK clients; set to an OpenAI-compatible endpoint (OpenRouter, Ollama, LM Studio, vLLM) |
 | `EXTRACTION_PROVIDER` | No | `openai` | `openai` or `fake` (use `fake` when no key is configured) |
 | `NL_PROVIDER` | No | `fake` | `fake` or `openai` (for Ask answers) |
 | `EMBEDDING_PROVIDER` | No | `fake` | `fake` or `openai` |

@@ -22,13 +22,14 @@ Status: complete. A commit and push were created (see git log).
 | README, AGENTS, ruff policy | Corrected FastAPI badge/default quick-start, documented fact review, corrected formatting note, and documented eval lint coverage. | Documentation review |
 | Evaluation workflow | Kept `RUN_LIVE_OPENAI_TESTS` because repository live tests and judge code read it; it is wired as an explicit opt-in. | Live-test code search |
 | Landing CSS | Added a purpose note for restrained tonal gradients; no genuinely unused API wrapper was removed without evidence. | Landing/unit/E2E accessibility checks |
+| OpenAI base URL (OPENAI_BASE_URL) | Extraction, NL, and embedding clients now honour `settings.openai_base_url` (default `https://api.openai.com/v1`), enabling OpenAI-compatible endpoints (OpenRouter, Ollama, LM Studio, vLLM). | `tests/test_openai_base_url.py` |
 
 ## Verification
 
 | Gate | Result |
 |---|---|
 | Python lint | `python -m ruff check app scripts tests evals`: passed |
-| Backend suite | `python -m pytest -q`: 1403 passed, 6 skipped |
+| Backend suite | `python -m pytest -q`: 1408 passed, 6 skipped |
 | Frontend typecheck | `npm --prefix frontend run typecheck`: passed |
 | Frontend unit tests | `npm --prefix frontend test`: 247 passed |
 | Frontend build | `npm --prefix frontend run build`: passed |

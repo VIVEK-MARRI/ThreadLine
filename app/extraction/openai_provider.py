@@ -124,7 +124,10 @@ class OpenAIExtractionProvider(AbstractExtractionProvider):
                 "Run: pip install openai"
             ) from exc
 
-        self._client = OpenAI(api_key=settings.openai_api_key)
+        self._client = OpenAI(
+            api_key=settings.openai_api_key,
+            base_url=settings.openai_base_url,
+        )
         return self._client
 
     def extract(self, transcript: str, meeting_id: str) -> ExtractionResult:

@@ -138,7 +138,10 @@ class OpenAINaturalLanguageAnswerProvider(AbstractNaturalLanguageAnswerProvider)
                 "The 'openai' package is not installed. Run: pip install openai"
             ) from exc
 
-        self._client = OpenAI(api_key=settings.openai_api_key)
+        self._client = OpenAI(
+            api_key=settings.openai_api_key,
+            base_url=settings.openai_base_url,
+        )
         return self._client
 
     def generate_answer(
